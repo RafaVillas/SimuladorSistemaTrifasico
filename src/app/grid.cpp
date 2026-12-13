@@ -1,3 +1,4 @@
+#include "flows.hpp"
 #include "radial/editing.hpp"
 #include "radial/io.hpp"
 #include <QtWidgets/QtWidgets>
@@ -72,7 +73,20 @@ struct Palette : QListWidget {
 };
 static QColor navy("#143452"), teal("#00796f"), blue("#245fa5"), amber("#b86113"), red("#b8353f");
 struct Symbol : QGraphicsItem {
-    bool outgoing = false;
+    int direction = 0;
+    bool outgoing = false, bounded = false;
+    Symbol *left = nullptr, *right = nullptr;
+    double track = 0;
+    QRectF corridor;
+    QPointF limit(QPointF p) const {
+        double a = corridor.left(), b = corridor.right();
+        if (left)
+            a = std::max(a, left->x() + left->boundingRect().right() - boundingRect().left() + 16);
+        if (right)
+            b = std::min(b, right->x() + right->boundingRect().left() - boundingRect().right() - 16);
+        auto snap = [](double v) { return std::round(v / 4.) * 4.; };
+        return {std::clamp(snap(p.x()), a, b), std::clamp(snap(p.y()), corridor.top(), corridor.bottom())};
+    }
     Key kind;
     S key, title, detail;
     QColor color;
@@ -86,6 +100,8 @@ struct Symbol : QGraphicsItem {
         return kind == "buses" ? QRectF(-161, -25, 322, 60) : QRectF(-109, -26, 218, 74);
     }
     QVariant itemChange(GraphicsItemChange c, const QVariant &v) override {
+        if (c == ItemPositionChange && bounded)
+            return limit(v.toPointF());
         if (c == ItemPositionHasChanged && reroute)
             reroute();
         return QGraphicsItem::itemChange(c, v);
@@ -137,6 +153,12 @@ struct Symbol : QGraphicsItem {
                 p->drawPolyline(QPolygonF{{0, -14}, {-8, -2}, {5, -2}, {-2, 7}});
             }
         }
+        if (direction) {
+            p->setPen(Qt::NoPen);
+            p->setBrush(teal);
+            p->drawPolygon(
+                QPolygonF{{-7., 29. - direction * 5}, {7., 29. - direction * 5}, {0., 29. + direction * 7}});
+        }
         p->setBrush(Qt::white);
         p->setPen(QPen(color, 2));
         p->drawEllipse(QPointF(0, bus ? -3 : -22), 5, 5);
@@ -171,6 +193,29 @@ struct Canvas : QGraphicsView {
     std::function<void(S, QPointF)> moved;
     std::function<void(Key, int, QPointF)> add;
     std::function<void(S, int)> attach;
+    std::function<S(S, int)> warning;
+    std::function<void(S)> message;
+    S destination(Symbol *a, Symbol *b, S &key, int &bus) {
+        if (!a || !b || a == b)
+            return "Suelta el terminal sobre otra barra.";
+        if (a->kind == "buses" && b->kind != "buses")
+            std::swap(a, b);
+        if (b->kind != "buses")
+            return "Conecta un terminal a una barra.";
+        key = a->key;
+        bus = b->key.mid(7).toInt();
+        return warning(key, bus);
+    }
+    void keyPressEvent(QKeyEvent *e) override {
+        if (wire && e->key() == Qt::Key_Escape) {
+            delete wire;
+            wire = nullptr;
+            picked = nullptr;
+            message("Conexión cancelada");
+            return;
+        }
+        QGraphicsView::keyPressEvent(e);
+    }
     Canvas() {
         setScene(&sheet);
         setAcceptDrops(true);
@@ -243,7 +288,12 @@ struct Canvas : QGraphicsView {
     }
     void mouseMoveEvent(QMouseEvent *e) override {
         if (wire) {
-            QPainterPath p(origin);
+            S k;
+            int b = 0;
+            S why = destination(picked, at(e->pos()), k, b);
+            wire->setPen(QPen(why.isEmpty() ? teal : red, 2.5, Qt::DashLine));
+            message(why.isEmpty() ? "Conectar a " + id(b) : why);
+            QPainterPath p(origin + QPointF(0, picked->kind == "buses" ? -3 : -22));
             p.lineTo(mapToScene(e->pos()));
             wire->setPath(p);
             return;
@@ -266,19 +316,41 @@ struct Canvas : QGraphicsView {
             delete wire;
             wire = nullptr;
             auto b = at(e->pos());
-            if (a && b && a != b) {
-                if (a->kind == "buses" && b->kind != "buses")
-                    std::swap(a, b);
-                if (b->kind == "buses")
-                    attach(a->key, b->key.mid(7).toInt());
-            }
+            S k;
+            int bus = 0;
+            S why = destination(a, b, k, bus);
+            if (why.isEmpty()) {
+                message("");
+                attach(k, bus);
+            } else
+                message(why);
             return;
         }
         QGraphicsView::mouseReleaseEvent(e);
-        if (a && origin != a->pos())
+        if (a && origin != a->pos()) {
             moved(a->key, a->pos());
+            message("Posición ajustada al espacio libre de su alimentador.");
+        }
     }
 };
+static S connectionName(S k) {
+    static const QMap<S, S> names{{"Y", "Estrella (Y)"},
+                                  {"D", "Triángulo (Δ)"},
+                                  {"LN", "Fase a neutro (LN)"},
+                                  {"LL", "Entre fases (LL)"},
+                                  {"LG", "Fase a tierra (LG)"},
+                                  {"LLG", "Dos fases a tierra (LLG)"},
+                                  {"3LG", "Trifásica a tierra (3LG)"},
+                                  {"finite", "Con impedancia"},
+                                  {"open", "Abierto"},
+                                  {"ideal", "Ideal"},
+                                  {"bus", "Conectado a barra"},
+                                  {"floating", "Flotante"}};
+    return names.value(k, k);
+}
+static S busText(const Json &b) {
+    return id(b.at("id")) + " · " + txt(b, "name") + " · " + unit(b.at("v_ll"));
+}
 struct Form : QDialog {
     QFormLayout *form = new QFormLayout;
     QMap<S, QWidget *> fields;
@@ -314,15 +386,21 @@ struct Form : QDialog {
     void num(S k, S name, double x) { field(k, name, S::number(x, 'g', 14)); }
     QComboBox *combo(S k, S name, QStringList list, S active) {
         auto w = new QComboBox;
-        w->addItems(list);
-        w->setCurrentText(active);
+        if (k == "kind" || k == "connection" || k == "neutral" || k == "neutral_mode") {
+            for (auto value : list)
+                w->addItem(connectionName(value), value);
+            w->setCurrentIndex(std::max(0, w->findData(active)));
+        } else {
+            w->addItems(list);
+            w->setCurrentText(active);
+        }
         form->addRow(name, w);
         fields[k] = w;
         return w;
     }
     S get(S k) {
         if (auto w = qobject_cast<QComboBox *>(fields.value(k)))
-            return w->currentText();
+            return w->currentData().isValid() ? w->currentData().toString() : w->currentText();
         return static_cast<QLineEdit *>(fields[k])->text().trimmed();
     }
     double value(S k) {
@@ -343,17 +421,31 @@ static bool settings(QWidget *owner, Json &n, Key c, Json &o, bool fresh) {
     f.field("name", "Nombre", txt(o, "name"));
     if (!bus) {
         QStringList values;
-        for (auto &a : n["buses"])
-            if (!link || a["id"] != o["to_bus"])
-                values << S::number(a["id"].get<int>());
-        auto box = f.combo("bus", link ? "Desde barra N.º" : "Barra N.º", values, S::number(b));
+        S current, target;
+        const double initialLevel = volts(n, b);
+        for (auto &a : n["buses"]) {
+            if (a["id"] == b)
+                current = busText(a);
+            if (!fresh && a["v_ll"] != initialLevel && (!link || a["id"] != o["to_bus"]))
+                continue;
+            if (link && a["id"] == o["to_bus"])
+                target = busText(a);
+            else
+                values << busText(a);
+        }
+        auto box = f.combo("bus", link ? "Origen" : "Barra de conexión", values, current);
         box->setEditable(true);
         box->setInsertPolicy(QComboBox::NoInsert);
+        box->setMinimumWidth(255);
+        box->view()->setMinimumWidth(360);
+        box->completer()->setFilterMode(Qt::MatchContains);
+        box->completer()->setCaseSensitivity(Qt::CaseInsensitive);
+        box->lineEdit()->setPlaceholderText("N.º, B10 o nombre de barra");
         if (link) {
             if (fresh)
                 f.num("to", "Nueva barra N.º", o["to_bus"]);
             else
-                f.hint("Destino  ·  " + id(o["to_bus"]));
+                f.hint("Destino  ·  " + target);
         } else
             f.combo("state", "Estado", {"Conectado", "Desconectado"},
                     o.value("enabled", true) ? "Conectado" : "Desconectado");
@@ -498,7 +590,15 @@ static bool settings(QWidget *owner, Json &n, Key c, Json &o, bool fresh) {
     o["name"] = f.get("name").toStdString();
     auto number = [&](S k) {
         bool ok = false;
-        int v = f.get(k).toInt(&ok);
+        auto entered = f.get(k).trimmed();
+        if (k == "bus") {
+            for (auto &item : n["buses"])
+                if (busText(item) == entered)
+                    return item["id"].get<int>();
+            if (entered.startsWith("B", Qt::CaseInsensitive))
+                entered = entered.mid(1);
+        }
+        int v = entered.toInt(&ok);
         if (!ok || v < 0)
             throw NetworkError("Número de barra inválido.");
         return v;
@@ -507,6 +607,9 @@ static bool settings(QWidget *owner, Json &n, Key c, Json &o, bool fresh) {
         int oldBus = b;
         b = number("bus");
         volts(n, b);
+        if (!fresh && volts(n, b) != volts(n, oldBus))
+            throw NetworkError(
+                "Para cambiar el equipo de nivel de tensión, revisa primero su placa en Red JSON.");
         o[link ? "from_bus" : "bus"] = b;
         if (c == "banks" && fresh && b != oldBus && f.value("v_nom_ll") == volts(n, oldBus))
             static_cast<QLineEdit *>(f.fields["v_nom_ll"])->setText(S::number(volts(n, b)));
@@ -575,6 +678,7 @@ struct Window : QMainWindow {
     Solution sol;
     Canvas *canvas = new Canvas;
     Palette *palette = new Palette;
+    QPushButton *analyze = nullptr;
     QPushButton *toggle = nullptr, *duplicate = nullptr, *derive = nullptr;
     QComboBox *search = new QComboBox;
     QLabel *metrics = new QLabel, *title = new QLabel, *details = new QLabel, *summary = new QLabel;
@@ -624,6 +728,8 @@ struct Window : QMainWindow {
         draw();
         if (fit)
             canvas->fit();
+        else
+            canvas->sheet.setSceneRect(canvas->sheet.itemsBoundingRect().adjusted(-550, -550, 550, 550));
     }
     void history(bool back) {
         auto &a = back ? undo : redo;
@@ -685,7 +791,7 @@ struct Window : QMainWindow {
             S key = uid(c, d);
             if (!pos.isNull())
                 a["layout"][key.toStdString()] = {pos.x(), pos.y()};
-            load(a, true, pos.isNull());
+            load(a, true, true);
             choose(key);
         });
     }
@@ -699,7 +805,37 @@ struct Window : QMainWindow {
                 load(a);
         });
     }
+    S warning(S key, int b) {
+        if (!data.contains(key))
+            return "Elige un equipo.";
+        S dest = "buses/" + id(b);
+        if (!data.contains(dest))
+            return "Elige una barra existente.";
+        if (key == "buses/B0")
+            return "La barra de origen B0 no se puede realimentar.";
+        S link = key.startsWith("buses/") ? parents.value(key) : key;
+        if (!data.contains(link))
+            return "Falta el enlace de entrada.";
+        if (parents.value(link) == dest)
+            return "El equipo ya pertenece a esa barra.";
+        for (S k = dest; !k.isEmpty(); k = parents.value(k))
+            if (k == link)
+                return "Esa conexión cerraría un ciclo.";
+        auto &d = *data[link];
+        int old = d.contains("bus") ? d["bus"].get<int>() : d["from_bus"].get<int>();
+        if (volts(n, old) != volts(n, b))
+            return "Niveles de tensión distintos. Usa un transformador o revisa los datos de placa.";
+        if (items[link]->kind == "loads" && d["kind"] == "LN" &&
+            !sol.voltages.contains(std::to_string(b) + ":n"))
+            return "La barra de destino no dispone de neutro.";
+        return {};
+    }
     void attach(S key, int bus) {
+        auto why = warning(key, bus);
+        if (!why.isEmpty()) {
+            statusBar()->showMessage(why, 4000);
+            return;
+        }
         attempt([&] {
             Json a = n;
             auto *o = findItem(a, key);
@@ -714,7 +850,7 @@ struct Window : QMainWindow {
                             e["from_bus"] = bus;
             } else
                 (*o)[o->contains("bus") ? "bus" : "from_bus"] = bus;
-            load(a);
+            load(a, true, true);
         });
     }
     void remove() {
@@ -790,7 +926,7 @@ struct Window : QMainWindow {
         auto end = to->pos() + QPointF(0, -25);
         QPainterPath path(p);
         if (std::abs(p.x() - end.x()) > 1) {
-            double y = (end.y() + p.y()) * .5;
+            double y = from->track + 67.;
             path.lineTo(p.x(), y);
             path.lineTo(end.x(), y);
         }
@@ -801,15 +937,160 @@ struct Window : QMainWindow {
         auto k = std::to_string(b) + ":";
         return sol.voltages.at(k + pair[0]) - sol.voltages.at(k + pair[1]);
     }
-    Complex flow(Key key, int b) {
-        Complex res{};
-        for (auto p : {"a", "b", "c", "n"}) {
-            auto branch = "line:" + key + ":" + p;
-            if (sol.branchCurrents.contains(branch))
-                res +=
-                    sol.voltages.at(std::to_string(b) + ":" + p) * std::conj(sol.branchCurrents.at(branch));
+    S busLabel(int b) const { return busText(*data.value("buses/" + id(b))); }
+    void locate(const S &k) {
+        if (!items.contains(k))
+            return;
+        choose(k);
+        canvas->resetTransform();
+        canvas->centerOn(items[k]);
+    }
+    static S fold(S value) {
+        return value.toCaseFolded()
+            .normalized(QString::NormalizationForm_D)
+            .remove(QRegularExpression(R"(\p{Mn})"));
+    }
+    void connections(bool check = false) {
+        QDialog dialog(this);
+        dialog.resize(1080, 625);
+        dialog.setWindowTitle("Buscar conexiones");
+        auto main = new QVBoxLayout(&dialog);
+        main->setContentsMargins(18, 16, 18, 16);
+        auto query = new QLineEdit;
+        query->setPlaceholderText("Buscar por nombre, barra, línea, tensión o equipo conectado…");
+        query->setClearButtonEnabled(true);
+        auto category = new QComboBox;
+        category->addItem("Todos los equipos", "");
+        for (auto &c : groups)
+            category->addItem(label(c), str(c));
+        auto bar = new QHBoxLayout;
+        bar->addWidget(query, 1);
+        bar->addWidget(category);
+        main->addLayout(bar);
+        auto table = new QTableWidget(items.size(), 5);
+        table->setHorizontalHeaderLabels({"Equipo", "Nombre", "Origen o conexión", "Destino", "Detalle"});
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setSelectionMode(QAbstractItemView::SingleSelection);
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->verticalHeader()->hide();
+        table->setAlternatingRowColors(true);
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+        table->setStyleSheet("QTableWidget "
+                             "{border:none;gridline-color:#dce6ee;selection-background-color:#d7f2ee;"
+                             "selection-color:#16433d;}QHeaderView::section{background:#e9f0f6;padding:8px;"
+                             "border:none;font-weight:600;font-size:13px;}");
+        main->addWidget(table, 1);
+        auto footer = new QHBoxLayout;
+        auto count = new QLabel;
+        auto ok = new QPushButton("Centrar en el unifilar");
+        ok->setDefault(true);
+        ok->setStyleSheet("background:#00796f;color:white;font-weight:bold;padding:9px;");
+        footer->addWidget(count, 1);
+        footer->addWidget(ok);
+        main->addLayout(footer);
+        QMap<int, QStringList> attached;
+        for (auto &c : {"loads", "banks", "faults"})
+            for (auto &o : n[c])
+                attached[o["bus"]] << txt(o, "id") + " " + txt(o, "name");
+        int i = 0;
+        for (auto &c : groups)
+            for (auto &o : n[c]) {
+                S k = uid(c, o), origin, finish, note, related;
+                auto add = [&](int b) { related += " " + attached.value(b).join(" ") + " " + busLabel(b); };
+                if (c == "buses") {
+                    int b = o["id"];
+                    add(b);
+                    origin = b ? parents[k].section('/', 1) : "Fuente";
+                    finish = children.value(k).isEmpty()
+                                 ? "Terminal"
+                                 : S::number(children[k].size()) +
+                                       (children[k].size() == 1 ? " salida" : " salidas");
+                    note = unit(o["v_ll"]);
+                } else if (edge(c)) {
+                    int a = o["from_bus"], b = o["to_bus"];
+                    origin = busLabel(a);
+                    finish = busLabel(b);
+                    add(a);
+                    add(b);
+                    note = c == "segments" ? fmt(o["length_km"], 3) + " km"
+                                           : txt(o, "group") + " · " + fmt(o["kva"], 0) + " kVA";
+                } else {
+                    int b = o["bus"];
+                    origin = busLabel(b);
+                    related = parents["buses/" + id(b)].section('/', 1);
+                    finish = o["enabled"].get<bool>() ? "Conectado" : "Desconectado";
+                    note = connectionName(txt(o, c == "banks" ? "connection" : "kind"));
+                    if (c == "loads")
+                        note += " · " + txt(o, "model");
+                }
+                QStringList cols{label(c) + "  " + k.section('/', 1), txt(o, "name"), origin, finish, note};
+                for (int j = 0; j < cols.size(); ++j) {
+                    auto cell = new QTableWidgetItem(cols.at(j));
+                    cell->setToolTip(cols.at(j));
+                    table->setItem(i, j, cell);
+                }
+                table->item(i, 0)->setData(Qt::UserRole, k);
+                table->item(i, 0)->setData(Qt::UserRole + 1, fold(cols.join(" ") + " " + related));
+                ++i;
+            }
+        table->horizontalHeader()->setSortIndicator(0, Qt::AscendingOrder);
+        table->setSortingEnabled(true);
+        auto filter = [&] {
+            auto words = fold(query->text()).simplified().split(' ', Qt::SkipEmptyParts);
+            int visible = 0, first = -1;
+            for (int row = 0; row < table->rowCount(); ++row) {
+                auto it = table->item(row, 0);
+                S key = it->data(Qt::UserRole).toString();
+                bool show =
+                    !category->currentIndex() || key.section('/', 0, 0) == category->currentData().toString();
+                S terms = it->data(Qt::UserRole + 1).toString();
+                for (auto &term : words)
+                    show &= terms.contains(term);
+                table->setRowHidden(row, !show);
+                if (show) {
+                    visible++;
+                    if (first < 0 || key == selected)
+                        first = row;
+                }
+            }
+            if (first >= 0)
+                table->setCurrentCell(first, 0);
+            ok->setEnabled(visible > 0);
+            count->setText(S::number(visible) + (visible == 1 ? " coincidencia" : " coincidencias") +
+                           "   ·   Doble clic para localizar el equipo.");
+        };
+        connect(query, &QLineEdit::textChanged, &dialog, filter);
+        connect(category, &QComboBox::currentIndexChanged, &dialog, filter);
+        connect(ok, &QPushButton::clicked, &dialog, &QDialog::accept);
+        connect(table, &QTableWidget::cellDoubleClicked, &dialog, &QDialog::accept);
+        filter();
+        query->setFocus();
+        if (check) {
+            category->setCurrentIndex(category->findData("segments"));
+            query->setText("oficinas linea");
+            if (!ok->isEnabled() ||
+                table->item(table->currentRow(), 0)->data(Qt::UserRole).toString() != "segments/L3")
+                throw NetworkError("No encontró L3 por su carga.");
+            query->clear();
+            category->setCurrentIndex(0);
+            dialog.show();
+            QApplication::processEvents();
+            dialog.grab().save("conexiones.png");
+            return;
         }
-        return res;
+        if (dialog.exec() == QDialog::Accepted && table->currentRow() >= 0 && ok->isEnabled())
+            locate(table->item(table->currentRow(), 0)->data(Qt::UserRole).toString());
+    }
+
+    void flows() {
+        if (sol.lineFlows.empty()) {
+            statusBar()->showMessage("Añade una línea para analizar sus flujos.", 4500);
+            return;
+        }
+        study::FlowDialog dialog(this, sol,
+                                 selected.startsWith("segments/") ? data[selected]->at("id").get<Key>() : "");
+        dialog.exec();
     }
     void draw() {
         canvas->picked = nullptr;
@@ -846,12 +1127,13 @@ struct Window : QMainWindow {
                     parents[k] = root(start);
                     parents[root(end)] = k;
                     if (c == "segments") {
+                        name = str(key);
                         auto current = std::abs(sol.branchCurrents.at("line:" + key + ":a"));
                         note = fmt(current) + " A|" + fmt(o["length_km"], 3) + " km";
                         if (layer == 1)
                             note = id(start) + " → " + id(end) + "|" + unit(nominal.at(start));
                         if (layer == 2) {
-                            auto f = flow(key, start);
+                            auto f = sol.lineFlows.at(key).total.sending;
                             note = fmt(f.real() / 1000) + " kW|" + fmt(f.imag() / 1000) + " kvar";
                         }
                         if (layer == 3)
@@ -894,40 +1176,91 @@ struct Window : QMainWindow {
                     }
                 }
                 auto item = new Symbol(c, k, name, note, col);
+                if (layer == 2 && edge(c)) {
+                    double p = c == "segments" ? sol.lineFlows.at(key).total.sending.real()
+                                               : sol.transformerOutput.at(key).real();
+                    item->direction = p > 1e-7 ? 1 : p < -1e-7 ? -1 : 0;
+                }
                 items[k] = item;
                 canvas->sheet.addItem(item);
-                search->addItem((c == "buses" ? "" : str(key) + " · ") + txt(o, "name") +
-                                    (c == "buses" ? " · " + id(o["id"]) : ""),
-                                k);
+                S desc = c == "buses"
+                             ? busText(o)
+                             : str(key) + (str(key) == txt(o, "name") ? S{} : " · " + txt(o, "name"));
+                if (edge(c))
+                    desc += "  |  " + id(o["from_bus"]) + " → " + id(o["to_bus"]);
+                else if (c != "buses")
+                    desc += "  |  " + id(o["bus"]);
+                item->setToolTip(desc + "\n" + note.replace("|", " · ") + "\nDoble clic para editar");
+                search->addItem(desc, k);
             }
         for (auto it = parents.begin(); it != parents.end(); ++it)
             children[it.value()] << it.key();
-        double next = 0;
-        std::function<double(S, int)> arrange = [&](S key, int depth) {
-            double x = 0;
-            auto kids = children.value(key);
-            if (kids.empty()) {
-                x = next;
-                next += 336;
-            } else {
-                double a = 0, b = 0;
-                for (auto &child : kids) {
-                    b = arrange(child, depth + 1);
-                    if (child == kids.front())
-                        a = b;
-                }
-                x = (a + b) * .5;
-            }
-            auto p = QPointF(x, depth * 89.);
-            if (n.contains("layout") && n["layout"].contains(key.toStdString())) {
-                auto pos = pairComplex(n["layout"][key.toStdString()]);
-                p = {pos.real(), pos.imag()};
-            }
-            items[key]->outgoing = !kids.empty();
-            items[key]->setPos(p);
-            return x;
+        // Recorrido iterativo para que la profundidad no consuma la pila de la interfaz.
+        // Cada hoja reserva una columna. Un alimentador solo puede ocupar las
+        // columnas de sus descendientes. Los codos de una fila comparten una
+        // cota libre entre filas y nunca atraviesan las cajas de los símbolos.
+        struct Range {
+            int level = 0;
+            double left = 0, right = 0;
         };
-        arrange(root(0), 0);
+        QMap<S, Range> spans;
+        QStringList pending{root(0)}, order;
+        QMap<int, QStringList> rows;
+        double next = 0;
+        while (!pending.empty()) {
+            S k = pending.takeLast();
+            order << k;
+            auto &r = spans[k];
+            rows[r.level] << k;
+            const auto kids = children.value(k);
+            if (kids.isEmpty()) {
+                r.left = r.right = next;
+                next += 352;
+            }
+            for (auto it = kids.crbegin(); it != kids.crend(); ++it) {
+                spans[*it].level = r.level + 1;
+                pending << *it;
+            }
+        }
+        for (auto it = order.crbegin(); it != order.crend(); ++it) {
+            auto kids = children.value(*it);
+            if (!kids.empty()) {
+                spans[*it].left = spans[kids.first()].left;
+                spans[*it].right = spans[kids.last()].right;
+            }
+        }
+        Json corrected = Json::object();
+        bool adjusted = false;
+        for (auto &row : rows) {
+            for (int i = 0; i < row.size(); ++i) {
+                auto k = row[i];
+                auto obj = items[k];
+                auto r = spans[k];
+                obj->outgoing = children.contains(k);
+                obj->track = r.level * 112.;
+                obj->corridor = QRectF(r.left - 152, obj->track - 10, r.right - r.left + 304, 20);
+                obj->setPos((r.left + r.right) * .5, obj->track);
+            }
+            for (int i = 0; i < row.size(); ++i) {
+                auto k = row[i];
+                auto obj = items[k];
+                obj->left = i ? items[row[i - 1]] : nullptr;
+                obj->right = i + 1 < row.size() ? items[row[i + 1]] : nullptr;
+                obj->bounded = true;
+                if (n.contains("layout") && n["layout"].contains(k.toStdString())) {
+                    auto xy = pairComplex(n["layout"][k.toStdString()]);
+                    QPointF requested(xy.real(), xy.imag());
+                    obj->setPos(requested);
+                    adjusted |= obj->pos() != requested;
+                    corrected[k.toStdString()] = {obj->x(), obj->y()};
+                }
+            }
+        }
+        if (n.contains("layout"))
+            n["layout"] = corrected;
+        if (adjusted)
+            statusBar()->showMessage("Se ajustaron las posiciones para respetar la separación entre equipos.",
+                                     4200);
         for (auto it = items.begin(); it != items.end(); ++it) {
             auto k = it.key();
             if (parents.contains(k)) {
@@ -953,7 +1286,17 @@ struct Window : QMainWindow {
     void choose(S k) {
         if (!items.contains(k))
             return;
+        for (auto child : children.value(selected))
+            if (wires.contains(child))
+                wires[child]->setPen(QPen(QColor("#7893a9"), 2.2));
+        if (wires.contains(selected))
+            wires[selected]->setPen(QPen(QColor("#7893a9"), 2.2));
         selected = k;
+        for (auto child : children.value(k))
+            if (wires.contains(child))
+                wires[child]->setPen(QPen(blue, 3.1));
+        if (wires.contains(k))
+            wires[k]->setPen(QPen(blue, 3.1));
         canvas->sheet.clearSelection();
         items[k]->setSelected(true);
         search->setCurrentIndex(search->findData(k));
@@ -978,9 +1321,9 @@ struct Window : QMainWindow {
         } else {
             Key key = o["id"];
             if (edge(c))
-                line = id(o["from_bus"]) + "   →   " + id(o["to_bus"]) + "\n";
+                line = "De  " + busLabel(o["from_bus"]) + "\nA    " + busLabel(o["to_bus"]) + "\n";
             else
-                line = "Conexión en " + id(o["bus"]) + "\n";
+                line = busLabel(o["bus"]) + "\n";
             if (c == "transformers") {
                 auto loss = sol.transformerLosses.at(key), out = sol.transformerOutput.at(key);
                 line += unit(volts(n, o["from_bus"])) + " / " + unit(volts(n, o["to_bus"])) + "\n" +
@@ -989,12 +1332,14 @@ struct Window : QMainWindow {
                         fmt(std::abs(out) / o["kva"].get<double>() / 10.) + " %\nPérdidas   " +
                         fmt(loss.real()) + " W\n";
             }
-            if (c == "segments")
-                line += "Envío\n" + power(flow(key, o["from_bus"])) + "\nPérdidas   " +
-                        fmt(sol.segmentPowers.at(key).real()) + " W\n";
+            if (c == "segments") {
+                const auto &f = sol.lineFlows.at(key).total;
+                line += "Envío   " + power(f.sending) + "\nRecepción   " + power(f.receiving) + "\nΔP   " +
+                        fmt(f.loss.real(), 2) + " W     ΔQ   " + fmt(f.loss.imag(), 2) + " var\n";
+            }
             if (c == "loads")
-                line += txt(o, "kind") + "   ·   " + txt(o, "model") + "\n" + power(sol.loadPowers.at(key)) +
-                        "\n";
+                line += connectionName(txt(o, "kind")) + "   ·   " + txt(o, "model") + "\n" +
+                        power(sol.loadPowers.at(key)) + "\n";
             if (c == "banks")
                 line += power(sol.bankPowers.at(key)) + "\n";
             line += "\nCorrientes RMS\n";
@@ -1010,6 +1355,7 @@ struct Window : QMainWindow {
         toggle->setVisible(device);
         duplicate->setVisible(device);
         derive->setVisible(c == "segments");
+        analyze->setVisible(c == "segments");
         if (device)
             toggle->setText(o.value("enabled", true) ? "Desconectar" : "Conectar");
         details->setText(line);
@@ -1065,6 +1411,8 @@ struct Window : QMainWindow {
             if (!p.isActive())
                 throw NetworkError("No se pudo crear el PDF.");
             canvas->sheet.clearSelection();
+            for (auto wire : wires)
+                wire->setPen(QPen(QColor("#7893a9"), 2.2));
             canvas->sheet.render(&p, {}, canvas->sheet.itemsBoundingRect().adjusted(-10, -10, 10, 10));
             choose(selected);
         } else {
@@ -1177,6 +1525,8 @@ struct Window : QMainWindow {
             load(a, true, true);
         });
         act("Ajustar", [this] { canvas->fit(); }, "Ctrl+0");
+        act("Flujos", [this] { flows(); }, "Ctrl+L");
+        act("Conexiones", [this] { connections(); }, "Ctrl+F");
         act("Barras", [this] { results(); });
         act("Red JSON", [this] { raw(); });
         act("Casos", [this] {
@@ -1227,6 +1577,7 @@ struct Window : QMainWindow {
         leftBox->addSpacing(16);
         leftBox->addWidget(heading("CAPA DEL UNIFILAR"));
         auto mode = new QComboBox;
+        mode->setObjectName("layer");
         mode->addItems({"Operación", "Tensión nominal", "Flujo P y Q", "Pérdidas"});
         leftBox->addWidget(mode);
         connect(mode, &QComboBox::currentIndexChanged, this, [this](int i) {
@@ -1259,7 +1610,10 @@ struct Window : QMainWindow {
             canvas->resetTransform();
             canvas->centerOn(items[k]);
         });
-        rightBox->addSpacing(22);
+        search->view()->setMinimumWidth(375);
+        search->completer()->setCaseSensitivity(Qt::CaseInsensitive);
+        button(rightBox, "Buscar conexiones   Ctrl+F", [this] { connections(); });
+        rightBox->addSpacing(5);
         summary->setStyleSheet("color:#00796f;font-weight:600;");
         rightBox->addWidget(summary);
         title->setStyleSheet("font-size:21px;color:#143452;font-weight:bold;padding-bottom:8px");
@@ -1268,7 +1622,13 @@ struct Window : QMainWindow {
             h->setTextFormat(Qt::PlainText);
         }
         rightBox->addWidget(title);
-        rightBox->addWidget(details);
+        auto scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(details);
+        scroll->setMinimumHeight(130);
+        details->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        details->setMinimumWidth(158);
+        rightBox->addWidget(scroll, 1);
         rightBox->addSpacing(10);
         button(rightBox, "Editar propiedades", [this] {
             edit(selected);
@@ -1291,9 +1651,10 @@ struct Window : QMainWindow {
             load(a, true, true);
             choose(uid(c, d));
         });
+        analyze = button(rightBox, "Flujos y fasores", [this] { flows(); });
         derive = button(rightBox, "Derivar en línea", [this] { split(); });
         button(rightBox, "Quitar elemento", [this] { remove(); });
-        rightBox->addStretch();
+
         auto solve = new QLabel("●   Cálculo verificado\n      LCK y balance de potencia");
         solve->setStyleSheet("color:#00796f;font-size:12px;");
         rightBox->addWidget(solve);
@@ -1303,6 +1664,8 @@ struct Window : QMainWindow {
         canvas->select = [this](S k) { choose(k); };
         canvas->edit = [this](S k) { edit(k); };
         canvas->add = [this](Key c, int b, QPointF p) { create(c, b, p); };
+        canvas->message = [this](S msg) { statusBar()->showMessage(msg, 3500); };
+        canvas->warning = [this](S key, int bus) { return warning(key, bus); };
         canvas->attach = [this](S k, int b) { attach(k, b); };
         canvas->moved = [this](S k, QPointF p) {
             snapshot();
@@ -1340,6 +1703,54 @@ int main(int argc, char **argv) {
             app.processEvents();
             if (!w.grab().save("unifilar.png"))
                 return 2;
+            {
+                study::FlowDialog dialog(&w, w.sol, "L3");
+                if (!dialog.check())
+                    return 13;
+            }
+            w.connections(true);
+            if (w.warning("segments/L2", 20).isEmpty() || w.warning("loads/C1", 1).isEmpty() ||
+                !w.warning("segments/L2", 30).isEmpty() || w.warning("segments/L1", 20).isEmpty() ||
+                w.warning("buses/B0", 10).isEmpty() || !w.warning("loads/C2", 20).isEmpty())
+                return 14;
+            auto initial = w.n;
+            auto crowded = initial;
+            for (auto it = w.items.begin(); it != w.items.end(); ++it)
+                crowded["layout"][it.key().toStdString()] = {0, 0};
+            w.load(crowded, false);
+            auto clear = [&]() {
+                for (auto a : w.items) {
+                    for (auto b : w.items)
+                        if (a != b &&
+                            a->sceneBoundingRect().adjusted(-5, -5, 5, 5).intersects(b->sceneBoundingRect()))
+                            return false;
+                    for (auto it = w.wires.begin(); it != w.wires.end(); ++it) {
+                        if (it.key() == a->key || w.parents[it.key()] == a->key)
+                            continue;
+                        if (it.value()->path().intersects(a->sceneBoundingRect().adjusted(-4, -4, 4, 4)))
+                            return false;
+                    }
+                }
+                return true;
+            };
+            if (!clear())
+                return 15;
+            for (auto a : w.items) {
+                for (auto xy : {QPointF(1e5, 1e5), QPointF(-1e5, -1e5)}) {
+                    a->setPos(xy);
+                    if (!clear() || std::abs(a->y() - a->track) > 10)
+                        return 16;
+                }
+            }
+            w.load(initial, false, true);
+            w.choose("segments/L3");
+            auto combo = w.findChild<QComboBox *>("layer");
+            w.statusBar()->clearMessage();
+            combo->setCurrentIndex(2);
+            app.processEvents();
+            w.grab().save("mapa.png");
+            combo->setCurrentIndex(0);
+
             auto a = w.n;
             w.resize(1280, 720);
             app.processEvents();
@@ -1413,6 +1824,8 @@ int main(int argc, char **argv) {
         QTimer::singleShot(0, w.canvas, [&] { w.canvas->fit(); });
         return app.exec();
     } catch (const std::exception &e) {
+        if (app.arguments().contains("--check"))
+            qCritical("%s", e.what());
         if (!app.arguments().contains("--check"))
             QMessageBox::critical(nullptr, "Simulador", e.what());
         return 1;
