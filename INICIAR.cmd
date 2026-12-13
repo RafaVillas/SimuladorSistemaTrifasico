@@ -1,8 +1,9 @@
 @echo off
+setlocal
 cd /d "%~dp0"
-if not exist "bin\app\LaboratorioTrifasico.exe" (
-  echo Primero compila el proyecto con COMPILAR.cmd.
-  pause
-  exit /b 1
+set "PATH=C:\msys64\ucrt64\bin;%PATH%"
+if not exist "bin\SimuladorTrifasico.exe" (
+    call COMPILAR.cmd
+    if errorlevel 1 exit /b 1
 )
-start "" "bin\app\LaboratorioTrifasico.exe"
+start "" "bin\SimuladorTrifasico.exe"

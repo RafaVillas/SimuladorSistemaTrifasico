@@ -124,7 +124,7 @@ void command(int id,int code){
     else if(id==Reference&&code==CBN_SELCHANGE){app.options.reference=app.references.at(selected(Reference));render();}
     else if(id==LoadReference&&code==CBN_SELCHANGE){app.options.loadId=app.loadIds.at(selected(LoadReference));render();}
     else if(id==ShowAll){app.options.showAll=SendMessageW(app.controls.at(ShowAll),BM_GETCHECK,0,0)==BST_CHECKED;render();}
-    else if(id==Open){auto p=fileDialog(false,L"Red trifásica JSON\0*.json\0Todos\0*.*\0",L"json",L"Abrir red · admite JSON del simulador Python");if(p)adopt(radial::loadNetwork(*p),true);}
+    else if(id==Open){auto p=fileDialog(false,L"Red trifásica JSON\0*.json\0Todos\0*.*\0",L"json",L"Abrir red · admite JSON del simulador Python");if(p){auto red=radial::loadNetwork(*p);if(red.contains("buses"))throw radial::NetworkError("Abre la red de formato 3 con SimuladorTrifasico (Qt).");adopt(red,true);}}
     else if(id==Save){auto p=fileDialog(true,L"Red trifásica JSON\0*.json\0",L"json",L"Guardar configuración efectiva");if(p)radial::saveNetwork(effective(),*p);}
     else if(id==Export)exportView();
     else if(id==Help){auto exe=std::filesystem::path([](){wchar_t p[MAX_PATH];GetModuleFileNameW(nullptr,p,MAX_PATH);return std::wstring(p);}());auto folder=exe.parent_path();

@@ -28,7 +28,13 @@ int main(int argc,char** argv){
         if(writeScenarios){std::filesystem::create_directories(all);for(std::size_t i=0;i<examples.size();++i)radial::saveNetwork(examples[i].second,all/(std::to_string(i+1)+"_caso.json"));return 0;}
         network=input.empty()?radial::exampleNetwork(static_cast<std::size_t>(example-1)):radial::loadNetwork(input);auto solution=radial::solveNetwork(network);auto result=radial::solutionJson(solution);
         if(output.empty())std::cout<<result.dump(2)<<'\n';else{std::ofstream out(output);out<<result.dump(2);if(!out)throw std::runtime_error("No se pudo escribir el resultado.");}
-        if(!all.empty()){std::filesystem::create_directories(all);radial::visual::PlotOptions options;options.bus=static_cast<int>(network["segments"].size());options.segmentId=network["segments"].back()["id"];if(!network["loads"].empty())options.loadId=network["loads"].back()["id"];
+        if(!all.empty() && network.contains("buses")){
+            std::filesystem::create_directories(all);
+            radial::saveNetwork(network,all/"red.json");
+            std::ofstream(all/"resultados.json")<<result.dump(2);
+            std::ofstream(all/"ramas.csv",std::ios::binary)<<radial::resultsCsv(solution);
+            std::cerr<<"Red v3: se exportaron tablas. Usa el editor Qt para el diagrama PDF.\n";
+        }else if(!all.empty()){std::filesystem::create_directories(all);radial::visual::PlotOptions options;options.bus=static_cast<int>(network["segments"].size());options.segmentId=network["segments"].back()["id"];if(!network["loads"].empty())options.loadId=network["loads"].back()["id"];
             std::string names[]={"circuito","caidas","fase_linea","corrientes","potencias","perfil","resultados"};
             for(int i=0;i<7;++i){auto scene=radial::visual::makeScene(static_cast<radial::visual::View>(i),solution,options,1200,760);std::ofstream(all/(names[i]+".svg"))<<radial::visual::exportSvg(scene);}
             radial::saveNetwork(network,all/"red.json");std::ofstream(all/"resultados.json")<<result.dump(2);std::ofstream(all/"ramas.csv",std::ios::binary)<<radial::resultsCsv(solution);

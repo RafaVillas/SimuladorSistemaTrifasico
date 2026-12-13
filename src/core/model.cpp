@@ -167,6 +167,17 @@ Json validateNetwork(const Json& input) {
             if (!segment.contains("neutral_z")) segment["neutral_z"] = {0., 0.};
             passivePair(segment["neutral_z"], "Impedancia de neutro");
         }
+        if(!explicitBuses){
+            int index=0;
+            for(const auto& e:n["segments"]){
+                if(e["from_bus"]!=index || e["to_bus"]!=index+1 || index>=5){
+                    for(auto [k,v]:volts)n["buses"].push_back({{"id",k},{"name","Barra "+std::to_string(k)},{"v_ll",v}});
+                    n["schema_version"]=3;
+                    break;
+                }
+                ++index;
+            }
+        }
         for(auto& t:n["transformers"]){
             auto id=identifier(t,seen);
             text(t,"name",id);

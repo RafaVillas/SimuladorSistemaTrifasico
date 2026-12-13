@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LaboratorioTrifasico VERSION 2.0.0 LANGUAGES CXX)
+project(LaboratorioTrifasico VERSION 3.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -10,6 +10,8 @@ endforeach()
 add_library(radial_core STATIC src/core/model.cpp src/core/topology.cpp src/core/solver.cpp
   src/core/results.cpp src/core/compensation.cpp src/core/io.cpp src/core/scenarios.cpp src/core/editing.cpp)
 target_include_directories(radial_core PUBLIC include vendor)
+find_path(KLU_INCLUDE_DIR suitesparse/klu.h REQUIRED)
+target_include_directories(radial_core PRIVATE "${KLU_INCLUDE_DIR}")
 find_library(KLU klu REQUIRED)
 target_link_libraries(radial_core PUBLIC ${KLU})
 add_library(radial_visual STATIC src/visual/scene.cpp src/visual/charts.cpp src/visual/schematic.cpp)
@@ -54,3 +56,11 @@ foreach(name core visual integration editing viewport network)
   add_test(NAME ${name} COMMAND ${name}_tests)
 endforeach()
 
+find_package(Qt6 REQUIRED COMPONENTS Widgets Test)
+add_executable(SimuladorTrifasico WIN32 src/app/grid.cpp)
+target_link_libraries(SimuladorTrifasico PRIVATE radial_visual Qt6::Widgets Qt6::Test)
+add_custom_command(TARGET SimuladorTrifasico POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/scenarios/subestacion.json" "$<TARGET_FILE_DIR:SimuladorTrifasico>/subestacion.json")
+
+
+add_test(NAME editor COMMAND SimuladorTrifasico --check)
+set_tests_properties(editor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 40)

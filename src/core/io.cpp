@@ -54,7 +54,7 @@ Json solutionJson(const Solution& s) {
         const auto voltage = s.voltages.at(b.u) - s.voltages.at(b.v);
         branches.push_back({{"id", b.id}, {"u", b.u}, {"v", b.v}, {"kind", b.kind},
                             {"owner", b.owner}, {"phase", b.phase},
-                            {"z", Json::array({b.z.real(), b.z.imag()})},
+                            {"z", b.kind=="tx_h"||b.kind=="tx_l"?Json(nullptr):Json::array({b.z.real(), b.z.imag()})},
                             {"voltage", complexJson(voltage)},
                             {"current", complexJson(s.branchCurrents.at(b.id))},
                             {"power", complexJson(s.branchPowers.at(b.id))}});
