@@ -11,6 +11,15 @@
 #include <shellapi.h>
 #endif
 static std::filesystem::path utf8Path(const char* value){return std::filesystem::path(reinterpret_cast<const char8_t*>(value));}
+static void writeFile(const std::filesystem::path &path, const std::string &bytes) {
+    auto utf8 = path.u8string();
+    const std::string name(utf8.begin(), utf8.end());
+    std::ofstream out(path, std::ios::binary);
+    if (!out) throw std::runtime_error("No se pudo crear " + name);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    if (!out) throw std::runtime_error("No se pudo completar la escritura de " + name);
+}
 int main(int argc,char** argv){
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
@@ -27,17 +36,29 @@ int main(int argc,char** argv){
         auto examples=radial::exampleNetworks();if(list){for(std::size_t i=0;i<examples.size();++i)std::cout<<i+1<<". "<<examples[i].first<<'\n';return 0;}
         if(writeScenarios){std::filesystem::create_directories(all);for(std::size_t i=0;i<examples.size();++i)radial::saveNetwork(examples[i].second,all/(std::to_string(i+1)+"_caso.json"));return 0;}
         network=input.empty()?radial::exampleNetwork(static_cast<std::size_t>(example-1)):radial::loadNetwork(input);auto solution=radial::solveNetwork(network);auto result=radial::solutionJson(solution);
-        if(output.empty())std::cout<<result.dump(2)<<'\n';else{std::ofstream out(output);out<<result.dump(2);if(!out)throw std::runtime_error("No se pudo escribir el resultado.");}
-        if(!all.empty() && network.contains("buses")){
+        const auto payload = result.dump(2) + "\n";
+        if (output.empty()) {
+            std::cout << payload << std::flush;
+            if (!std::cout) throw std::runtime_error("Error de salida estándar.");
+        } else writeFile(output, payload);
+        if (!all.empty()) {
             std::filesystem::create_directories(all);
-            radial::saveNetwork(network,all/"red.json");
-            std::ofstream(all/"resultados.json")<<result.dump(2);
-            std::ofstream(all/"ramas.csv",std::ios::binary)<<radial::resultsCsv(solution);
-            std::cerr<<"Red v3: se exportaron tablas. Usa el editor Qt para el diagrama PDF.\n";
-        }else if(!all.empty()){std::filesystem::create_directories(all);radial::visual::PlotOptions options;options.bus=static_cast<int>(network["segments"].size());options.segmentId=network["segments"].back()["id"];if(!network["loads"].empty())options.loadId=network["loads"].back()["id"];
-            std::string names[]={"circuito","caidas","fase_linea","corrientes","potencias","perfil","resultados"};
-            for(int i=0;i<7;++i){auto scene=radial::visual::makeScene(static_cast<radial::visual::View>(i),solution,options,1200,760);std::ofstream(all/(names[i]+".svg"))<<radial::visual::exportSvg(scene);}
-            radial::saveNetwork(network,all/"red.json");std::ofstream(all/"resultados.json")<<result.dump(2);std::ofstream(all/"ramas.csv",std::ios::binary)<<radial::resultsCsv(solution);
+            radial::saveNetwork(network, all / "red.json");
+            writeFile(all / "resultados.json", payload);
+            writeFile(all / "ramas.csv", radial::resultsCsv(solution));
+            if (!network.contains("buses")) {
+                radial::visual::PlotOptions options;
+                options.bus = static_cast<int>(network["segments"].size());
+                options.segmentId = network["segments"].back()["id"];
+                if (!network["loads"].empty()) options.loadId = network["loads"].back()["id"];
+                std::string names[] = {"circuito","caidas","fase_linea","corrientes","potencias","perfil","resultados"};
+                for (int i = 0; i < 7; ++i) {
+                    auto scene = radial::visual::makeScene(static_cast<radial::visual::View>(i), solution, options, 1200, 760);
+                    writeFile(all / (names[i] + ".svg"), radial::visual::exportSvg(scene));
+                }
+            } else {
+                std::cerr << "Red v3: se exportaron tablas. Usa el editor Qt para el diagrama PDF.\n";
+            }
         }
         return 0;
     }catch(const std::exception& e){std::cerr<<"Error: "<<e.what()<<'\n';return 1;}

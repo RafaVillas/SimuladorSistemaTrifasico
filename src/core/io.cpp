@@ -44,6 +44,7 @@ void saveNetwork(const Json& network, const std::filesystem::path& path) {
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file) throw NetworkError("No se pudo crear el archivo de red.");
     file << normalized.dump(2) << '\n';
+    file.close();
     if (!file) throw NetworkError("No se pudo terminar de guardar la configuración.");
 }
 
@@ -106,8 +107,13 @@ std::string resultsCsv(const Solution& s) {
         const Complex u = s.voltages.at(b.u) - s.voltages.at(b.v);
         const Complex i = s.branchCurrents.at(b.id), p = s.branchPowers.at(b.id);
         out << csvText(b.id) << ',' << csvText(b.kind) << ',' << csvText(b.owner) << ','
-            << csvText(b.u) << ',' << csvText(b.v) << ',' << b.z.real() << ',' << b.z.imag() << ','
-            << u.real() << ',' << u.imag() << ',' << std::abs(u) << ',' << std::arg(u) * 180 / std::acos(-1.0) << ','
+            << csvText(b.u) << ',' << csvText(b.v) << ',';
+        // Los puertos acoplados no representan una impedancia serie.
+        if (b.kind == "tx_h" || b.kind == "tx_l")
+            out << ",,";
+        else
+            out << b.z.real() << ',' << b.z.imag() << ',';
+        out << u.real() << ',' << u.imag() << ',' << std::abs(u) << ',' << std::arg(u) * 180 / std::acos(-1.0) << ','
             << i.real() << ',' << i.imag() << ',' << std::abs(i) << ',' << std::arg(i) * 180 / std::acos(-1.0) << ','
             << p.real() << ',' << p.imag() << '\n';
     }

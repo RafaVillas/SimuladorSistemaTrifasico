@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LaboratorioTrifasico VERSION 3.2.0 LANGUAGES CXX)
+project(LaboratorioTrifasico VERSION 3.3.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -56,11 +56,13 @@ foreach(name core visual integration editing viewport network)
   add_test(NAME ${name} COMMAND ${name}_tests)
 endforeach()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Test)
-add_executable(SimuladorTrifasico WIN32 src/app/grid.cpp)
-target_link_libraries(SimuladorTrifasico PRIVATE radial_visual Qt6::Widgets Qt6::Test)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Test Concurrent)
+add_executable(SimuladorTrifasico WIN32 src/app/grid.cpp src/app/diagnosis.cpp src/app/issues.cpp)
+target_link_libraries(SimuladorTrifasico PRIVATE radial_visual Qt6::Widgets Qt6::Test Qt6::Concurrent)
 add_custom_command(TARGET SimuladorTrifasico POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/scenarios/subestacion.json" "$<TARGET_FILE_DIR:SimuladorTrifasico>/subestacion.json")
 
 
+add_custom_command(TARGET SimuladorTrifasico POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/scenarios/desbalance_C.json" "$<TARGET_FILE_DIR:SimuladorTrifasico>/desbalance_C.json")
+add_test(NAME export_checks COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:radial_cli>" "-DSAMPLES=${CMAKE_SOURCE_DIR}/scenarios" -P "${CMAKE_SOURCE_DIR}/tests/export_checks.cmake")
 add_test(NAME editor COMMAND SimuladorTrifasico --check)
 set_tests_properties(editor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 40)
