@@ -36,7 +36,13 @@ Solution solveNetwork(const Json& network) {
     const auto& n = s.topology.network;
     for (const auto& l : n["loads"]) s.loadPowers[l["id"].get<std::string>()] = {};
     for (const auto& l : n["banks"]) s.bankPowers[l["id"].get<std::string>()] = {};
-    for (const auto& l : n["segments"]) s.segmentPowers[l["id"].get<std::string>()] = {};
+    for (const auto& l : n["segments"]) {
+        auto id=l["id"].get<std::string>();
+        s.segmentPowers[id]={};
+        auto& link=s.lineFlows[id];
+        link.from=l["from_bus"];
+        link.to=l["to_bus"];
+    }
     for (const auto& l : n["faults"]) s.faultPowers[l["id"].get<std::string>()] = {};
     std::map<std::string, Complex> outgoing, networkOutgoing;
     for (const auto& [id, node] : s.topology.nodes) outgoing[id] = {};
@@ -61,9 +67,21 @@ Solution solveNetwork(const Json& network) {
         if(b.kind=="tx_l")s.transformerOutput[b.owner]-=power;
         if (b.kind == "load") s.loadPowers[b.owner] += power;
         else if (b.kind == "bank") s.bankPowers[b.owner] += power;
-        else if (b.kind == "line") s.segmentPowers[b.owner] += power;
+        else if (b.kind == "line") {
+            auto& link=s.lineFlows.at(b.owner);
+            auto& lane=link.conductors[b.phase];
+            lane={s.voltages.at(b.u)*std::conj(i),s.voltages.at(b.v)*std::conj(i),b.z*std::norm(i)};
+            link.total.add(lane);
+            s.segmentPowers[b.owner] += power;
+        }
         else if (b.kind == "fault") s.faultPowers[b.owner] += power;
         else if (b.kind == "earth") s.earthPower += power;
+    }
+    for(const auto& [id,link]:s.lineFlows){
+        auto& f=link.total;
+        double scale=std::max({1.,std::abs(f.sending),std::abs(f.receiving),std::abs(f.loss)});
+        if(std::abs(f.sending-f.receiving-f.loss)>1e-8*scale)
+            throw NetworkError(id+": balance complejo de línea fuera de tolerancia.");
     }
     // La fuente interna y la barra0 son ámbitos diferentes cuando hay Zs.
     for (const auto& [id, v] : s.topology.knownVoltages) s.idealSourcePower += v * std::conj(outgoing.at(id));

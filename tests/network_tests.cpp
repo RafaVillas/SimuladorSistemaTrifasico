@@ -22,6 +22,35 @@ int main() {
         check(s.diagnostics.powerRelative < 1e-9 && s.iterations > 1, "Balance de potencia");
         check(std::abs(s.loadPowers.at("C1") - Complex(54000, 19500)) < .001, "P constante");
         check(std::abs(s.branchCurrents.at("line:L3:n")) > 1, "Desbalance");
+        auto &l3 = s.lineFlows.at("L3");
+        check(l3.from == 10 && l3.to == 30 && l3.conductors.size() == 4, "Ruta B10 a B30");
+        check(std::abs(l3.total.receiving - s.loadPowers.at("C2")) < 1e-6, "Recepción con neutro");
+        check(std::abs(l3.total.loss - s.segmentPowers.at("L3")) < 1e-6, "Pérdidas por I cuadrado");
+        check(std::abs(l3.total.sending + s.lineFlows.at("L2").total.sending - s.transformerOutput.at("T1")) <
+                  1e-6,
+              "Derivación en BT");
+        check(solutionJson(s).at("line_flows").at("L3").at("conductors").contains("n"),
+              "Exportación por conductor");
+        for (const auto &sample : exampleNetworks()) {
+            auto study = solveNetwork(sample.second);
+            for (auto &[key, f] : study.lineFlows) {
+                for (auto &[phase, m] : f.conductors)
+                    check(std::abs(m.sending - m.receiving - m.loss) <
+                              1e-7 * std::max(1., std::abs(m.sending)),
+                          "Flujo por fase");
+            }
+        }
+        Json bench = Json::parse(
+            R"({"source":{"v_ll":400},"segments":[{"id":"r","from_bus":0,"to_bus":1,"z":{"a":[1,0],"b":[1,0],"c":[1,0]},"neutral_z":[1,0]}],"loads":[{"id":"z","kind":"LN","bus":1,"z":{"a":[8,0]}}]})");
+        auto f = solveNetwork(bench).lineFlows.at("r");
+        double i2 = 400. * 400. / 300.;
+        check(std::abs(f.total.sending - 10. * i2) < 1e-7 && std::abs(f.total.receiving - 8. * i2) < 1e-7 &&
+                  std::abs(f.conductors.at("n").loss - i2) < 1e-7,
+              "Ejemplo analítico R fase + carga + R neutro");
+        bench["loads"].clear();
+        bench["banks"] =
+            Json::array({{{"id", "cap"}, {"bus", 1}, {"mode", "kvar"}, {"value", 1.}, {"connection", "D"}}});
+        check(solveNetwork(bench).lineFlows.at("r").total.sending.imag() < 0, "Q capacitiva");
         auto bad = demo;
         bad["segments"][0]["from_bus"] = 10;
         reject(bad);

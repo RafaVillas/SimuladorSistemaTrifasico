@@ -79,6 +79,16 @@ Json solutionJson(const Solution& s) {
     result["schema_version"]=s.topology.network.at("schema_version");
     result["transformer_losses"]=complexMap(s.transformerLosses);
     result["transformer_output"]=complexMap(s.transformerOutput);
+    auto transfer=[](const Transfer& t){
+        return Json{{"sending",complexJson(t.sending)},{"receiving",complexJson(t.receiving)},
+                    {"loss",complexJson(t.loss)}};
+    };
+    result["line_flows"]=Json::object();
+    for(auto& [id,f]:s.lineFlows){
+        auto& out=result["line_flows"][id];
+        out={{"from_bus",f.from},{"to_bus",f.to},{"total",transfer(f.total)}};
+        for(auto& [k,v]:f.conductors)out["conductors"][k]=transfer(v);
+    }
     result["iterations"]=s.iterations;
     if(s.topology.network.contains("buses"))result["buses"]=s.topology.network["buses"];
     const double fp = powerFactor(s.sourcePower);

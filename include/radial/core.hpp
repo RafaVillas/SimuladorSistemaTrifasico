@@ -44,7 +44,22 @@ struct Diagnostics {
     double conditionNumber{}, kclMax{}, kclRelative{}, powerError{}, powerRelative{};
     double voltageDropMax{}, voltageDropRelative{}, matrixRelative{};
 };
+// Potencia en ambos extremos con la MISMA orientación de corriente.
+// Se conserva la referencia común 0:n para sumar conductores incluso con
+// retorno por tierra. La caída se obtiene del modelo serie, no de redondeos.
+struct Transfer {
+    Complex sending{}, receiving{}, loss{};
+    void add(const Transfer& t){
+        sending+=t.sending; receiving+=t.receiving; loss+=t.loss;
+    }
+};
+struct LineFlow {
+    int from{},to{};
+    std::map<std::string,Transfer> conductors;
+    Transfer total;
+};
 struct Solution {
+    std::map<std::string,LineFlow> lineFlows;
     Topology topology;
     std::map<std::string, Complex> voltages, branchCurrents, branchPowers;
     std::map<std::string, Complex> loadPowers, bankPowers, segmentPowers, faultPowers;
