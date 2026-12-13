@@ -14,7 +14,7 @@ inline QColor color(int i) {
 struct Mark : QGraphicsItem {
     Text key, tag, detail;
     QColor ink;
-    bool live;
+    bool live, alert=false;
     int typeIndex;
     Mark(Text id, Text text, Text value, QColor col, int t, bool connected)
         : key(id), tag(text), detail(value), ink(col), live(connected), typeIndex(t) {
@@ -24,9 +24,9 @@ struct Mark : QGraphicsItem {
     }
     QRectF boundingRect() const override {
         if (typeIndex == 0)
-            return {-70, -13, 140, 26};
+            return {-78, -13, 156, 26};
         if (typeIndex <= 2)
-            return {-70, -14, 140, 28};
+            return {-78, -14, 156, 28};
         return {-34, -10, 68, 43};
     }
     void paint(QPainter *p, const QStyleOptionGraphicsItem *, QWidget *) override {
@@ -46,6 +46,9 @@ struct Mark : QGraphicsItem {
             QFont font("Segoe UI");
             font.setPixelSize(std::clamp(int(sz / std::min(lod, 1.)), sz, sz + 5));
             font.setBold(bold);
+            if (s==detail && typeIndex<=2)
+                while (font.pixelSize()>9 && QFontMetricsF(font).horizontalAdvance(s)>box.width())
+                    font.setPixelSize(font.pixelSize()-1);
             p->setFont(font);
             p->setPen(col);
             p->drawText(box, align | Qt::AlignVCenter,
@@ -55,11 +58,23 @@ struct Mark : QGraphicsItem {
         pen.setJoinStyle(Qt::RoundJoin);
         p->setPen(pen);
         p->setBrush(Qt::white);
-        QColor dark("#243e55");
+        QColor dark(alert?"#ae2834":"#243e55");
+        auto badge=[&] {
+            if (!alert) return;
+            p->save();
+            p->setPen(Qt::NoPen);
+            p->setBrush(QColor("#c52e39")); // Redundancia de forma y color al cambiar el zoom.
+            double radius=std::clamp(5./std::max(lod,.01),5.,10.);
+            p->drawEllipse(QPointF(-12,0),radius,radius);
+            p->setPen(Qt::white);
+            QFont f("Segoe UI"); f.setBold(true); f.setPixelSize(int(radius*1.6)); p->setFont(f);
+            p->drawText(QRectF(-12-radius,-radius,2*radius,2*radius),Qt::AlignCenter,"!");
+            p->restore();
+        };
         if (typeIndex == 0) {
             p->drawRect(QRectF(-15, -3.7, 30, 7.4));
-            text({-69, -12, 48, 24}, tag, 14, true, Qt::AlignRight, c);
-            text({19, -12, 51, 24}, detail, 12, false, Qt::AlignLeft, dark);
+            text({-77, -12, 54, 24}, tag, 14, true, Qt::AlignRight, c);
+            text({17, -12, 61, 24}, detail, 12, false, Qt::AlignLeft, dark);
         } else if (typeIndex <= 2) {
             if (typeIndex == 1) {
                 p->drawRect(QRectF(-4.4, -6, 8.8, 12));
@@ -69,8 +84,8 @@ struct Mark : QGraphicsItem {
                 p->setBrush(Qt::NoBrush);
                 p->drawEllipse(QPointF(0, 4), 7, 7);
             }
-            text({-69, -12, 55, 24}, tag, 13, true, Qt::AlignRight, c);
-            text({13, -12, 56, 24}, detail, 12, false, Qt::AlignLeft, dark);
+            text({-77, -12, 54, 24}, tag, 13, true, Qt::AlignRight, c);
+            text({10, -12, 68, 24}, detail, 12, false, Qt::AlignLeft, dark);
         } else {
             if (typeIndex == 3) {
                 p->drawRect(QRectF(-5, -6, 10, 10));
@@ -89,6 +104,7 @@ struct Mark : QGraphicsItem {
             if (lod > .8)
                 text({-34, 21, 68, 12}, detail, 10, false, Qt::AlignCenter, dark);
         }
+        badge();
     }
 };
 class View : public QGraphicsView {

@@ -74,8 +74,15 @@ Json validateNetwork(const Json& input) {
     try {
         if (!input.is_object()) throw NetworkError("La red debe ser un objeto JSON.");
         Json n = input;
+        if (n.contains("schema_version") && (!n.at("schema_version").is_number_integer() ||
+            n.at("schema_version") < 1 || n.at("schema_version") > 3))
+            throw NetworkError("schema_version debe ser un entero de 1 a 3.");
+        if (n.contains("layout")) {
+            if (!n["layout"].is_object()) throw NetworkError("Disposición inválida.");
+            for (const auto &xy : n["layout"])
+                if (std::abs(pairComplex(xy)) > 1e8) throw NetworkError("Posición fuera del lienzo.");
+        }
         auto version = n.value("schema_version", 1);
-        if (version != 1 && version != 2 && version != 3) throw NetworkError("Se admiten formatos de red 1, 2 y 3.");
         bool explicitBuses=n.contains("buses");
         n["schema_version"] = explicitBuses ? 3 : 2;
         text(n, "name", "Red trifasica");
@@ -161,6 +168,14 @@ Json validateNetwork(const Json& input) {
                 if (!segment["z"].contains(p)) throw NetworkError("Falta impedancia de fase en tramo.");
                 passivePair(segment["z"][p], "Impedancia de linea");
             }
+            if (segment.contains("ampacity_a")) {
+                object(segment, "ampacity_a");
+                for (auto &[phase, limit] : segment["ampacity_a"].items()) {
+                    if (phase.size()!=1 || std::string("abcn").find(phase)==std::string::npos)
+                        throw NetworkError(id + ": conductor inválido en ampacity_a.");
+                    limit = number(limit, id + ": ampacity_a." + phase, 0, true);
+                }
+            }
             text(segment, "neutral_mode", "finite");
             auto mode = segment["neutral_mode"].get<std::string>();
             if (mode != "finite" && mode != "ideal" && mode != "open") throw NetworkError("Modo de neutro invalido.");
@@ -224,8 +239,9 @@ Json validateNetwork(const Json& input) {
                     auto keys = branchKeys(d);
                     auto m=d["model"].get<std::string>();
                     if(m!="Z" && m!="PQ" && m!="CP" && m!="I" && m!="ZIP") throw NetworkError(id+": modelo desconocido.");
-                    if(m=="ZIP"){
+                    if(m=="ZIP" || d.contains("zip_p") || d.contains("zip_q")){
                         for(auto key:{"zip_p","zip_q"}){
+                            if(m!="ZIP" && !d.contains(key)) continue;
                             const auto& f=d.at(key);
                             if(!f.is_array()||f.size()!=3||std::abs(number(f[0],key,0)+number(f[1],key,0)+number(f[2],key,0)-1)>1e-9)
                                 throw NetworkError(id+": los pesos Z, I y P deben sumar 1.");
@@ -233,6 +249,11 @@ Json validateNetwork(const Json& input) {
                     }
                     if (d["neutral"] != "bus" && d["neutral"] != "floating") throw NetworkError(id + ": conexion de neutro invalida.");
                     object(d, "branch_multipliers"); object(d, "z"); object(d, "pq");
+                    // El formulario también lee los parámetros de modelos inactivos.
+                    for (auto field : {"z", "pq"})
+                        for (const auto &pair : d[field]) passivePair(pair, id);
+                    for (const auto &weight : d["branch_multipliers"])
+                        number(weight, id + ": factor de rama", 0);
                     for (const auto& key : keys) {
                         if (!d["branch_multipliers"].contains(key)) d["branch_multipliers"][key] = 1.;
                         d["branch_multipliers"][key] = number(d["branch_multipliers"][key], "Multiplicador de rama", 0);
@@ -241,11 +262,10 @@ Json validateNetwork(const Json& input) {
                         passivePair(d[field][key], id);
                         if (d["model"] == "Z" && pairComplex(d[field][key]) == Complex{}) throw NetworkError(id + ": Z=0 es una falla, no una carga; usa el menu de fallas.");
                     }
-                    if (d["model"] != "Z") {
-                        if (!d.contains("v_nom") && m!="PQ") d["v_nom"]=volts.at(d["bus"])/(d["kind"]=="Y"||d["kind"]=="LN"?std::sqrt(3.):1.);
-                        if (!d.contains("v_nom")) throw NetworkError(id + ": falta tension nominal por rama.");
-                        d["v_nom"] = number(d["v_nom"], "Tension nominal por rama", 0, true);
-                    } else if (!d.contains("v_nom")) d["v_nom"] = volts.at(d["bus"]) / (d["kind"] == "Y" || d["kind"] == "LN" ? std::sqrt(3.) : 1.);
+                    if (m == "PQ" && !d.contains("v_nom"))
+                        throw NetworkError(id + ": falta tensión nominal por rama.");
+                    defaultNumber(d, "v_nom", volts.at(d["bus"]) /
+                        (d["kind"]=="Y" || d["kind"]=="LN" ? std::sqrt(3.) : 1.), 0, true);
                 } else if (std::string(category) == "banks") {
                     text(d, "connection", "Y"); text(d, "neutral", "bus"); text(d, "mode", "uf");
                     if (d["connection"] != "Y" && d["connection"] != "D") throw NetworkError(id + ": banco debe ser Y o D.");

@@ -1,0 +1,66 @@
+{
+  "schema_version": 3,
+  "name": "Desbalance · carga solo en C",
+  "source": {
+    "v_ll": 400
+  },
+  "buses": [
+    {
+      "id": 0,
+      "v_ll": 400,
+      "name": "Origen"
+    },
+    {
+      "id": 1,
+      "v_ll": 400,
+      "name": "Taller"
+    }
+  ],
+  "segments": [
+    {
+      "id": "L1",
+      "name": "Alimentación del taller",
+      "from_bus": 0,
+      "to_bus": 1,
+      "z": {
+        "a": [
+          0.2,
+          0
+        ],
+        "b": [
+          0.2,
+          0
+        ],
+        "c": [
+          0.2,
+          0
+        ]
+      },
+      "neutral_z": [
+        0.2,
+        0
+      ],
+      "ampacity_a": {
+        "a": 60,
+        "b": 60,
+        "c": 60,
+        "n": 40
+      }
+    }
+  ],
+  "loads": [
+    {
+      "id": "C1",
+      "bus": 1,
+      "model": "Z",
+      "kind": "LN",
+      "phases": "c",
+      "z": {
+        "c": [
+          4,
+          0
+        ]
+      }
+    }
+  ]
+}

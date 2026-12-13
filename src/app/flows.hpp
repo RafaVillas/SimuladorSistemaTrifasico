@@ -1,5 +1,6 @@
 #pragma once
 #include <optional>
+#include "background.hpp"
 #include "radial/io.hpp"
 #include <QtWidgets/QtWidgets>
 #include <numbers>
@@ -281,7 +282,7 @@ class FlowDialog : public QDialog {
             else {
                 auto n = base.topology.network;
                 n["demand_multiplier"] = n["demand_multiplier"].get<double>() * x / 100.;
-                preview = solveNetwork(n);
+                preview = background::calculate(this,[net=std::move(n)] { return solveNetwork(net); });
             }
             populate();
         } catch (const std::exception &e) {
@@ -294,7 +295,7 @@ class FlowDialog : public QDialog {
     }
 
   public:
-    FlowDialog(QWidget *owner, const Solution &s, const std::string &key) : QDialog(owner), base(s) {
+    FlowDialog(QWidget *owner, const Solution &s, const std::string &key, QString selectedPhase={}) : QDialog(owner), base(s) {
         setWindowTitle("Flujos de potencia  /  Estudio de líneas");
         resize(1150, 775);
         auto root = new QVBoxLayout(this);
@@ -370,6 +371,7 @@ class FlowDialog : public QDialog {
         connect(reset, &QPushButton::clicked, this, [this] { demand->setValue(100); });
         connect(csv, &QPushButton::clicked, this, &FlowDialog::save);
         populate();
+        if (!selectedPhase.isEmpty()) phase->setCurrentIndex(std::max(0,phase->findData(selectedPhase)));
     }
     bool check() {
         show();

@@ -8,672 +8,16 @@
 #include <QtTest/QTest>
 #include <cmath>
 #include <functional>
-using namespace radial;
-using S = QString;
-using Key = std::string;
-static S str(const Key &s) { return S::fromStdString(s); }
-static S txt(const Json &j, const Key &k) { return str(j.at(k).get<Key>()); }
-static S fmt(double x, int p = 1) { return S::number(x, 'f', p); }
-static S id(int b) { return "B" + S::number(b); }
-static S uid(const Key &c, const Json &o) {
-    return str(c) + "/" + (c == "buses" ? id(o.at("id")) : txt(o, "id"));
-}
-static const std::vector<Key> groups = {"buses", "segments", "transformers", "loads", "banks", "faults"};
-static Json *findItem(Json &n, S key) {
-    for (auto &c : groups)
-        for (auto &o : n[c])
-            if (uid(c, o) == key)
-                return &o;
-    return nullptr;
-}
-static double volts(const Json &n, int bus) {
-    for (auto &b : n.at("buses"))
-        if (b["id"] == bus)
-            return b["v_ll"];
-    throw NetworkError("Barra inexistente");
-}
-static Json upgrade(Json n) {
-    n = validateNetwork(n);
-    if (!n.contains("buses")) {
-        auto add = [&](int k) {
-            n["buses"].push_back(
-                {{"id", k}, {"name", "Barra " + std::to_string(k)}, {"v_ll", n["source"]["v_ll"]}});
-        };
-        add(0);
-        for (auto &e : n["segments"])
-            add(e["to_bus"]);
-    }
-    n["schema_version"] = 3;
-    return n;
-}
-static S label(const Key &c) {
-    if (c == "segments")
-        return "Línea";
-    if (c == "transformers")
-        return "Transformador";
-    if (c == "loads")
-        return "Carga";
-    if (c == "banks")
-        return "Banco";
-    if (c == "faults")
-        return "Falla";
-    return "Barra";
-}
-static bool edge(const Key &c) { return c == "segments" || c == "transformers"; }
-static S unit(double v) {
-    return v >= 1000 ? S::number(v / 1000, 'g', 5) + " kV" : S::number(v, 'g', 5) + " V";
-}
-static S power(Complex v) { return fmt(v.real() / 1000) + " kW   " + fmt(v.imag() / 1000) + " kvar"; }
-struct Palette : QListWidget {
-    void startDrag(Qt::DropActions) override {
-        auto drag = new QDrag(this);
-        auto mime = new QMimeData;
-        mime->setData("application/x-grid-component", currentItem()->data(Qt::UserRole).toByteArray());
-        drag->setMimeData(mime);
-        drag->exec(Qt::CopyAction);
-    }
-};
-static QColor navy("#143452"), teal("#00796f"), blue("#245fa5"), amber("#b86113"), red("#b8353f");
-struct Symbol : QGraphicsItem {
-    int direction = 0;
-    bool outgoing = false, bounded = false;
-    Symbol *left = nullptr, *right = nullptr;
-    double track = 0;
-    QRectF corridor;
-    QPointF limit(QPointF p) const {
-        double a = corridor.left(), b = corridor.right();
-        if (left)
-            a = std::max(a, left->x() + left->boundingRect().right() - boundingRect().left() + 16);
-        if (right)
-            b = std::min(b, right->x() + right->boundingRect().left() - boundingRect().right() - 16);
-        auto snap = [](double v) { return std::round(v / 4.) * 4.; };
-        return {std::clamp(snap(p.x()), a, b), std::clamp(snap(p.y()), corridor.top(), corridor.bottom())};
-    }
-    Key kind;
-    S key, title, detail;
-    QColor color;
-    std::function<void()> reroute;
-    Symbol(Key c, S k, S t, S d, QColor ink) : kind(c), key(k), title(t), detail(d), color(ink) {
-        setFlags(ItemIsMovable | ItemIsSelectable | ItemSendsGeometryChanges);
-        setCursor(Qt::OpenHandCursor);
-        setToolTip(title + "\n" + detail + "\nDoble clic para editar");
-    }
-    QRectF boundingRect() const override {
-        return kind == "buses" ? QRectF(-161, -25, 322, 60) : QRectF(-109, -26, 218, 74);
-    }
-    QVariant itemChange(GraphicsItemChange c, const QVariant &v) override {
-        if (c == ItemPositionChange && bounded)
-            return limit(v.toPointF());
-        if (c == ItemPositionHasChanged && reroute)
-            reroute();
-        return QGraphicsItem::itemChange(c, v);
-    }
-    void paint(QPainter *p, const QStyleOptionGraphicsItem *, QWidget *) override {
-        p->setRenderHint(QPainter::Antialiasing);
-        p->setPen(Qt::NoPen);
-        p->setBrush(isSelected() ? QColor("#d8eeff") : QColor("#f8fafc"));
-        p->drawRoundedRect(boundingRect().adjusted(1, 1, -1, -1), 9, 9);
-        if (isSelected()) {
-            p->setPen(QPen(blue, 1.6));
-            p->setBrush(Qt::NoBrush);
-            p->drawRoundedRect(boundingRect().adjusted(1, 1, -1, -1), 9, 9);
-        }
-        bool bus = kind == "buses";
-        p->setPen(QPen(color, 2.3, Qt::SolidLine, Qt::RoundCap));
-        p->setBrush(Qt::NoBrush);
-        if (bus) {
-            p->drawLine(-142, -4, 142, -4);
-            p->drawLine(-142, -1, 142, -1);
-            p->setPen(QPen(QColor("#7893a9"), 2.2));
-            if (key != "buses/B0")
-                p->drawLine(0, -25, 0, -4);
-            if (outgoing)
-                p->drawLine(0, -2, 0, 35);
-        } else {
-            p->drawLine(0, -26, 0, -14);
-            if (kind == "transformers") {
-                p->drawEllipse(QPointF(0, -5), 9, 9);
-                p->drawEllipse(QPointF(0, 6), 9, 9);
-                p->drawLine(0, 15, 0, 48);
-            }
-            if (kind == "segments") {
-                p->drawLine(0, -14, 0, -6);
-                p->drawRect(-5, -6, 10, 16);
-                p->drawLine(0, 10, 0, 48);
-            }
-            if (kind == "loads") {
-                p->setBrush(color);
-                p->drawPolygon(QPolygonF{{-11, -12}, {11, -12}, {0, 5}});
-            }
-            if (kind == "banks") {
-                p->drawLine(0, -14, 0, -10);
-                p->drawLine(-11, -10, 11, -10);
-                p->drawLine(-11, -4, 11, -4);
-                p->drawLine(0, -4, 0, 4);
-            }
-            if (kind == "faults") {
-                p->drawPolyline(QPolygonF{{0, -14}, {-8, -2}, {5, -2}, {-2, 7}});
-            }
-        }
-        if (direction) {
-            p->setPen(Qt::NoPen);
-            p->setBrush(teal);
-            p->drawPolygon(
-                QPolygonF{{-7., 29. - direction * 5}, {7., 29. - direction * 5}, {0., 29. + direction * 7}});
-        }
-        p->setBrush(Qt::white);
-        p->setPen(QPen(color, 2));
-        p->drawEllipse(QPointF(0, bus ? -3 : -22), 5, 5);
-        auto line = [&](S t, QRect r, int size, bool bold, QColor col) {
-            QFont f("Segoe UI");
-            f.setPixelSize(size);
-            f.setBold(bold);
-            p->setFont(f);
-            p->setPen(col);
-            p->drawText(r, Qt::AlignCenter, QFontMetrics(f).elidedText(t, Qt::ElideRight, r.width()));
-        };
-        if (bus) {
-            line(title, {-158, 3, 151, 27}, 16, true, navy);
-            line(detail, {7, 3, 151, 27}, 14, true, color);
-        } else if (edge(kind)) {
-            line(title, {-108, -13, 94, 25}, 14, true, navy);
-            auto parts = detail.split('|');
-            line(parts.first(), {13, -17, 94, 22}, 13, true, color);
-            line(parts.value(1), {13, 3, 94, 23}, 12, false, navy);
-        } else {
-            line(title, {-106, 4, 212, 22}, 14, true, navy);
-            line(detail, {-106, 24, 212, 21}, 13, false, color);
-        }
-    }
-};
-struct Canvas : QGraphicsView {
-    QGraphicsScene sheet;
-    Symbol *picked = nullptr;
-    QGraphicsPathItem *wire = nullptr;
-    QPointF origin;
-    std::function<void(S)> select, edit;
-    std::function<void(S, QPointF)> moved;
-    std::function<void(Key, int, QPointF)> add;
-    std::function<void(S, int)> attach;
-    std::function<S(S, int)> warning;
-    std::function<void(S)> message;
-    S destination(Symbol *a, Symbol *b, S &key, int &bus) {
-        if (!a || !b || a == b)
-            return "Suelta el terminal sobre otra barra.";
-        if (a->kind == "buses" && b->kind != "buses")
-            std::swap(a, b);
-        if (b->kind != "buses")
-            return "Conecta un terminal a una barra.";
-        key = a->key;
-        bus = b->key.mid(7).toInt();
-        return warning(key, bus);
-    }
-    void keyPressEvent(QKeyEvent *e) override {
-        if (wire && e->key() == Qt::Key_Escape) {
-            delete wire;
-            wire = nullptr;
-            picked = nullptr;
-            message("Conexión cancelada");
-            return;
-        }
-        QGraphicsView::keyPressEvent(e);
-    }
-    Canvas() {
-        setScene(&sheet);
-        setAcceptDrops(true);
-        setDragMode(ScrollHandDrag);
-        setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
-        setTransformationAnchor(AnchorUnderMouse);
-        setBackgroundBrush(QColor("#f8fafc"));
-    }
-    void drawBackground(QPainter *p, const QRectF &r) override {
-        QGraphicsView::drawBackground(p, r);
-        if (transform().m11() < .55)
-            return;
-        p->setPen(QPen(QColor("#d6e1ea"), 1.6));
-        for (double x = std::floor(r.left() / 22) * 22; x < r.right(); x += 22)
-            for (double y = std::floor(r.top() / 22) * 22; y < r.bottom(); y += 22)
-                p->drawPoint(QPointF(x, y));
-    }
-    Symbol *at(QPoint p) {
-        for (auto *a : items(p))
-            if (auto *i = dynamic_cast<Symbol *>(a))
-                return i;
-        return nullptr;
-    }
-    void fit() {
-        auto r = sheet.itemsBoundingRect().adjusted(-22, -24, 22, 24);
-        sheet.setSceneRect(r.adjusted(-550, -550, 550, 550));
-        fitInView(r, Qt::KeepAspectRatio);
-        if (transform().m11() > 1.45)
-            resetTransform(), scale(1.45, 1.45);
-        centerOn(r.center());
-    }
-    void wheelEvent(QWheelEvent *e) override {
-        double k = e->angleDelta().y() > 0 ? 1.15 : 1. / 1.15;
-        if (transform().m11() * k < 5 && transform().m11() * k > .008)
-            scale(k, k);
-    }
-    void dragEnterEvent(QDragEnterEvent *e) override {
-        if (e->mimeData()->hasFormat("application/x-grid-component"))
-            e->acceptProposedAction();
-    }
-    void dragMoveEvent(QDragMoveEvent *e) override { e->acceptProposedAction(); }
-    void dropEvent(QDropEvent *e) override {
-        auto p = e->position().toPoint();
-        auto *item = at(p);
-        int b = item && item->kind == "buses" ? item->key.mid(7).toInt() : -1;
-        auto type = e->mimeData()->data("application/x-grid-component").toStdString();
-        if (type.empty())
-            return;
-        e->acceptProposedAction();
-        add(type, b, b < 0 ? mapToScene(p) : QPointF());
-    }
-    void mousePressEvent(QMouseEvent *e) override {
-        if (e->button() != Qt::LeftButton) {
-            QGraphicsView::mousePressEvent(e);
-            return;
-        }
-        auto pos = e->pos();
-        picked = at(pos);
-        if (picked) {
-            select(picked->key);
-            origin = picked->pos();
-            auto port = origin + QPointF(0, picked->kind == "buses" ? -3 : -22);
-            if (QLineF(port, mapToScene(pos)).length() < 10 && e->button() == Qt::LeftButton) {
-                wire = sheet.addPath({}, QPen(teal, 2, Qt::DashLine));
-                wire->setZValue(10);
-                return;
-            }
-        }
-        QGraphicsView::mousePressEvent(e);
-    }
-    void mouseMoveEvent(QMouseEvent *e) override {
-        if (wire) {
-            S k;
-            int b = 0;
-            S why = destination(picked, at(e->pos()), k, b);
-            wire->setPen(QPen(why.isEmpty() ? teal : red, 2.5, Qt::DashLine));
-            message(why.isEmpty() ? "Conectar a " + id(b) : why);
-            QPainterPath p(origin + QPointF(0, picked->kind == "buses" ? -3 : -22));
-            p.lineTo(mapToScene(e->pos()));
-            wire->setPath(p);
-            return;
-        }
-        QGraphicsView::mouseMoveEvent(e);
-    }
-    void mouseDoubleClickEvent(QMouseEvent *e) override {
-        if (auto *a = at(e->pos())) {
-            picked = nullptr;
-            S k = a->key;
-            QTimer::singleShot(0, this, [=, this] { edit(k); });
-            return;
-        }
-        QGraphicsView::mouseDoubleClickEvent(e);
-    }
-    void mouseReleaseEvent(QMouseEvent *e) override {
-        auto a = picked;
-        picked = nullptr;
-        if (wire) {
-            delete wire;
-            wire = nullptr;
-            auto b = at(e->pos());
-            S k;
-            int bus = 0;
-            S why = destination(a, b, k, bus);
-            if (why.isEmpty()) {
-                message("");
-                attach(k, bus);
-            } else
-                message(why);
-            return;
-        }
-        QGraphicsView::mouseReleaseEvent(e);
-        if (a && origin != a->pos()) {
-            moved(a->key, a->pos());
-            message("Posición ajustada al espacio libre de su alimentador.");
-        }
-    }
-};
-static S connectionName(S k) {
-    static const QMap<S, S> names{{"Y", "Estrella (Y)"},
-                                  {"D", "Triángulo (Δ)"},
-                                  {"LN", "Fase a neutro (LN)"},
-                                  {"LL", "Entre fases (LL)"},
-                                  {"LG", "Fase a tierra (LG)"},
-                                  {"LLG", "Dos fases a tierra (LLG)"},
-                                  {"3LG", "Trifásica a tierra (3LG)"},
-                                  {"finite", "Con impedancia"},
-                                  {"open", "Abierto"},
-                                  {"ideal", "Ideal"},
-                                  {"bus", "Conectado a barra"},
-                                  {"floating", "Flotante"}};
-    return names.value(k, k);
-}
-static S busText(const Json &b) {
-    return id(b.at("id")) + " · " + txt(b, "name") + " · " + unit(b.at("v_ll"));
-}
-struct Form : QDialog {
-    QFormLayout *form = new QFormLayout;
-    QMap<S, QWidget *> fields;
-    Form(QWidget *owner, S title) : QDialog(owner) {
-        setWindowTitle(title);
-        resize(510, 610);
-        auto l = new QVBoxLayout(this);
-        auto a = new QScrollArea;
-        auto w = new QWidget;
-        w->setLayout(form);
-        a->setWidget(w);
-        a->setWidgetResizable(true);
-        l->addWidget(a);
-        auto bb = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-        bb->button(QDialogButtonBox::Save)->setText("Aplicar y calcular");
-        bb->button(QDialogButtonBox::Cancel)->setText("Cancelar");
-        l->addWidget(bb);
-        connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
-        connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    }
-    void hint(S s) {
-        auto h = new QLabel(s);
-        h->setWordWrap(true);
-        h->setStyleSheet("color:#16655e;font-weight:600;padding:6px");
-        form->addRow(h);
-    }
-    QLineEdit *field(S k, S name, S value) {
-        auto w = new QLineEdit(value);
-        form->addRow(name, w);
-        fields[k] = w;
-        return w;
-    }
-    void num(S k, S name, double x) { field(k, name, S::number(x, 'g', 14)); }
-    QComboBox *combo(S k, S name, QStringList list, S active) {
-        auto w = new QComboBox;
-        if (k == "kind" || k == "connection" || k == "neutral" || k == "neutral_mode") {
-            for (auto value : list)
-                w->addItem(connectionName(value), value);
-            w->setCurrentIndex(std::max(0, w->findData(active)));
-        } else {
-            w->addItems(list);
-            w->setCurrentText(active);
-        }
-        form->addRow(name, w);
-        fields[k] = w;
-        return w;
-    }
-    S get(S k) {
-        if (auto w = qobject_cast<QComboBox *>(fields.value(k)))
-            return w->currentData().isValid() ? w->currentData().toString() : w->currentText();
-        return static_cast<QLineEdit *>(fields[k])->text().trimmed();
-    }
-    double value(S k) {
-        bool ok = false;
-        double x = get(k).replace(',', '.').toDouble(&ok);
-        if (!ok || !std::isfinite(x))
-            throw NetworkError("Número inválido en " + k.toStdString());
-        return x;
-    }
-    void visible(S k, bool b) { form->setRowVisible(fields[k], b); }
-};
-static bool settings(QWidget *owner, Json &n, Key c, Json &o, bool fresh) {
-    Form f(owner, (fresh ? "Añadir " : "Editar ") + label(c));
-    bool link = edge(c), bus = c == "buses";
-    int b = bus ? o["id"].get<int>() : o[link ? "from_bus" : "bus"].get<int>();
-    auto numeric = [&](Key k, S name, double fallback = 0) { f.num(str(k), name, o.value(k, fallback)); };
-    f.hint(bus ? id(b) : txt(o, "id"));
-    f.field("name", "Nombre", txt(o, "name"));
-    if (!bus) {
-        QStringList values;
-        S current, target;
-        const double initialLevel = volts(n, b);
-        for (auto &a : n["buses"]) {
-            if (a["id"] == b)
-                current = busText(a);
-            if (!fresh && a["v_ll"] != initialLevel && (!link || a["id"] != o["to_bus"]))
-                continue;
-            if (link && a["id"] == o["to_bus"])
-                target = busText(a);
-            else
-                values << busText(a);
-        }
-        auto box = f.combo("bus", link ? "Origen" : "Barra de conexión", values, current);
-        box->setEditable(true);
-        box->setInsertPolicy(QComboBox::NoInsert);
-        box->setMinimumWidth(255);
-        box->view()->setMinimumWidth(360);
-        box->completer()->setFilterMode(Qt::MatchContains);
-        box->completer()->setCaseSensitivity(Qt::CaseInsensitive);
-        box->lineEdit()->setPlaceholderText("N.º, B10 o nombre de barra");
-        if (link) {
-            if (fresh)
-                f.num("to", "Nueva barra N.º", o["to_bus"]);
-            else
-                f.hint("Destino  ·  " + target);
-        } else
-            f.combo("state", "Estado", {"Conectado", "Desconectado"},
-                    o.value("enabled", true) ? "Conectado" : "Desconectado");
-    }
-    if (bus) {
-        numeric("v_ll", "Nivel nominal LL (V)");
-        if (!b) {
-            auto &src = n["source"];
-            f.num("source", "Fuente LL (V)", src["v_ll"]);
-            auto preset = f.combo("preset", "Niveles sugeridos",
-                                  {"Manual", "380", "400", "12000", "13200", "23000"}, "Manual");
-            QObject::connect(preset, &QComboBox::activated, &f, [&f](int i) {
-                if (i)
-                    for (auto k : {"source", "v_ll"})
-                        static_cast<QLineEdit *>(f.fields[k])->setText(f.get("preset"));
-            });
-            f.hint(
-                "Si cambias el nivel de una red existente, ajusta las barras del mismo nivel en Red JSON.");
-            f.num("hz", "Frecuencia (Hz)", src["frequency_hz"]);
-            f.combo("seq", "Secuencia", {"abc", "acb"}, txt(src, "sequence"));
-            f.hint("Para una fuente desbalanceada, edita cada fasor en Red JSON.");
-            for (auto p : {"a", "b", "c"}) {
-                auto z = pairComplex(src["z"][p]);
-                f.num(S("r") + p, S("R fuente ") + p + " (Ω)", z.real());
-                f.num(S("x") + p, S("X fuente ") + p + " (Ω)", z.imag());
-            }
-        }
-    } else if (c == "segments") {
-        numeric("length_km", "Longitud (km)");
-        f.combo("unit", "Unidad", {"ohm/km", "ohm"}, txt(o, "impedance_unit"));
-        f.combo("neutral_mode", "Neutro", {"finite", "open", "ideal"}, txt(o, "neutral_mode"));
-        for (auto p : {"a", "b", "c", "n"}) {
-            auto z = pairComplex(S(p) == "n" ? o["neutral_z"] : o["z"][p]);
-            f.num(S("r") + p, S("R · ") + p, z.real());
-            f.num(S("x") + p, S("X · ") + p, z.imag());
-        }
-    } else if (c == "transformers") {
-        f.combo("group", "Conexión", {"Dyn11", "Dyn1", "YNyn0"}, txt(o, "group"));
-        if (fresh)
-            f.num("lv", "Secundario LL (V)", 400);
-        numeric("kva", "Potencia (kVA)");
-        numeric("tap_pct", "Tap primario (%)");
-        numeric("ground_ohm", "Tierra BT (Ω)");
-        f.hint("Ensayo de cortocircuito a corriente nominal");
-        numeric("uk_pct", "Tensión uk (%)");
-        numeric("pcu_w", "Pérdidas Pcc (W)");
-        f.hint("Ensayo en vacío a tensión nominal");
-        numeric("i0_pct", "Corriente I₀ (%)");
-        numeric("p0_w", "Pérdidas P₀ (W)");
-        f.hint("Para el modelo ideal, deja en cero los cuatro valores de ensayo.");
-    } else if (c == "loads") {
-        auto m = f.combo("model", "Modelo", {"CP", "I", "ZIP", "Z", "PQ"}, txt(o, "model"));
-        f.hint("CP = potencia constante · I = corriente de magnitud constante · PQ = potencia nominal "
-               "equivalente a Z (legado).");
-        auto k = f.combo("kind", "Conexión", {"Y", "D", "LN", "LL"}, txt(o, "kind"));
-        auto phases = f.combo("phases", "Fase o par", {}, {});
-        auto original = txt(o, "phases");
-        f.combo("neutral", "Neutro", {"bus", "floating"}, txt(o, "neutral"));
-        numeric("multiplier", "Factor de demanda", 1);
-        f.combo("base", "Tensión nominal", {"Local", "Manual"}, fresh ? "Local" : "Manual");
-        numeric("v_nom", "V por rama", editing::nominalVoltage(volts(n, b), o["kind"]));
-        f.combo("entry", "Datos de potencia", {"Por rama", "Total equilibrado"}, "Por rama");
-        auto keys = branchKeys(o);
-        for (int i = 0; i < 3; ++i) {
-            auto key = keys[i % keys.size()];
-            auto j = S::number(i);
-            auto z = o["z"].contains(key) ? pairComplex(o["z"][key]) : Complex(12, 8);
-            auto pq = o["pq"].contains(key) ? pairComplex(o["pq"][key]) : Complex(2000, 500);
-            f.num("r" + j, "R" + j + " (Ω)", z.real());
-            f.num("x" + j, "X" + j + " (Ω)", z.imag());
-            f.num("p" + j, "P" + j + " (kW)", pq.real() / 1000);
-            f.num("q" + j, "Q" + j + " (kvar)", pq.imag() / 1000);
-            f.num("a" + j, "Factor " + j,
-                  o.contains("branch_multipliers") ? o.at("branch_multipliers").value(key, 1.) : 1.);
-        }
-        for (auto k : {"zip_p", "zip_q"})
-            for (int i = 0; i < 3; ++i) {
-                auto value = o.contains(k) ? o.at(k)[i].get<double>() : (i == 2 ? .5 : .25);
-                f.num(str(k) + S::number(i),
-                      S("Peso ") + (S(k) == "zip_p" ? "P" : "Q") + " · " + QStringList{"Z", "I", "P"}[i],
-                      value);
-            }
-        auto update = [&] {
-            bool z = f.get("model") == "Z", many = f.get("kind") == "Y" || f.get("kind") == "D";
-            bool total = f.get("entry") == "Total equilibrado" && !z && many;
-            f.visible("phases", !many);
-            f.visible("neutral", f.get("kind") == "Y");
-            f.visible("entry", many && !z);
-            f.visible("v_nom", !z && f.get("base") == "Manual");
-            f.visible("base", !z);
-            QStringList list = f.get("kind") == "LN" ? QStringList{"a", "b", "c"}
-                                                     : QStringList{"ab", "bc", "ca", "ba", "cb", "ac"};
-            if (phases->count() != list.size()) {
-                phases->clear();
-                phases->addItems(list);
-                phases->setCurrentText(original);
-            }
-            for (int i = 0; i < 3; ++i) {
-                S j = S::number(i);
-                for (auto h : {"p", "q", "r", "x", "a"}) {
-                    S key = S(h) + j;
-                    bool factor = S(h) == "a";
-                    f.visible(key, (i == 0 || many) && (!total || i == 0) &&
-                                       (factor ? !total : z == (S(h) == "r" || S(h) == "x")));
-                    S phase = total                  ? "total"
-                              : !many                ? "rama"
-                              : f.get("kind") == "Y" ? QStringList{"A", "B", "C"}[i]
-                                                     : QStringList{"AB", "BC", "CA"}[i];
-                    auto l = qobject_cast<QLabel *>(f.form->labelForField(f.fields[key]));
-                    l->setText((factor ? "Factor" : S(h).toUpper()) + " · " + phase +
-                               (factor        ? ""
-                                : z           ? " (Ω)"
-                                : S(h) == "p" ? " (kW)"
-                                              : " (kvar)"));
-                }
-                for (auto tag : {"zip_p", "zip_q"})
-                    f.visible(S(tag) + j, f.get("model") == "ZIP");
-            }
-        };
-        update();
-        for (auto w : {m, k, qobject_cast<QComboBox *>(f.fields["base"]),
-                       qobject_cast<QComboBox *>(f.fields["entry"])})
-            QObject::connect(w, &QComboBox::currentTextChanged, &f, [&, update] { update(); });
-        if (f.exec() != QDialog::Accepted)
-            return false;
-    } else if (c == "banks") {
-        f.combo("mode", "Unidad", {"uf", "kvar"}, txt(o, "mode"));
-        numeric("value", "µF por rama o kvar totales");
-        f.combo("connection", "Conexión", {"Y", "D"}, txt(o, "connection"));
-        f.combo("neutral", "Neutro", {"bus", "floating"}, txt(o, "neutral"));
-        numeric("v_nom_ll", "Tensión nominal LL (V)");
-    } else {
-        f.combo("kind", "Tipo", {"LG", "LL", "LLG", "3LG"}, txt(o, "kind"));
-        f.combo("phases", "Fases", {"a", "b", "c", "ab", "bc", "ca", "ac", "ba", "cb", "abc"},
-                txt(o, "phases"));
-        auto z = pairComplex(o["z"]);
-        f.num("r", "R (Ω)", z.real());
-        f.num("x", "X (Ω)", z.imag());
-    }
-    if (c != "loads" && f.exec() != QDialog::Accepted)
-        return false;
-    o["name"] = f.get("name").toStdString();
-    auto number = [&](S k) {
-        bool ok = false;
-        auto entered = f.get(k).trimmed();
-        if (k == "bus") {
-            for (auto &item : n["buses"])
-                if (busText(item) == entered)
-                    return item["id"].get<int>();
-            if (entered.startsWith("B", Qt::CaseInsensitive))
-                entered = entered.mid(1);
-        }
-        int v = entered.toInt(&ok);
-        if (!ok || v < 0)
-            throw NetworkError("Número de barra inválido.");
-        return v;
-    };
-    if (!bus) {
-        int oldBus = b;
-        b = number("bus");
-        volts(n, b);
-        if (!fresh && volts(n, b) != volts(n, oldBus))
-            throw NetworkError(
-                "Para cambiar el equipo de nivel de tensión, revisa primero su placa en Red JSON.");
-        o[link ? "from_bus" : "bus"] = b;
-        if (c == "banks" && fresh && b != oldBus && f.value("v_nom_ll") == volts(n, oldBus))
-            static_cast<QLineEdit *>(f.fields["v_nom_ll"])->setText(S::number(volts(n, b)));
-        if (!link)
-            o["enabled"] = f.get("state") == "Conectado";
-        if (link && fresh) {
-            int dest = number("to");
-            o["to_bus"] = dest;
-            n["buses"].push_back({{"id", dest},
-                                  {"name", "Barra " + std::to_string(dest)},
-                                  {"v_ll", c == "segments" ? volts(n, b) : f.value("lv")}});
-        }
-    }
-    for (auto key : {"group", "neutral_mode", "kind", "phases", "neutral", "model", "mode", "connection"})
-        if (f.fields.contains(key))
-            o[key] = f.get(key).toStdString();
-    for (auto key : {"length_km", "kva", "tap_pct", "ground_ohm", "uk_pct", "pcu_w", "i0_pct", "p0_w",
-                     "multiplier", "value", "v_nom_ll", "v_ll"})
-        if (f.fields.contains(key))
-            o[key] = f.value(key);
-    auto impedance = [&](S p) { return Json::array({f.value("r" + p), f.value("x" + p)}); };
-    if (bus && !b) {
-        auto &src = n["source"];
-        src["v_ll"] = f.value("source");
-        src["sequence"] = f.get("seq").toStdString();
-        src["frequency_hz"] = f.value("hz");
-        for (auto p : {"a", "b", "c"})
-            src["z"][p] = impedance(p);
-    } else if (c == "segments") {
-        o["impedance_unit"] = f.get("unit").toStdString();
-        for (auto p : {"a", "b", "c"})
-            o["z"][p] = impedance(p);
-        o["neutral_z"] = impedance("n");
-    } else if (c == "faults")
-        o["z"] = impedance("");
-    else if (c == "loads") {
-        auto keys = branchKeys(o);
-        bool total = keys.size() == 3 && f.get("entry") == "Total equilibrado" && o["model"] != "Z";
-        o["v_nom"] = f.get("base") == "Local" || o["model"] == "Z"
-                         ? editing::nominalVoltage(volts(n, b), o["kind"])
-                         : f.value("v_nom");
-        for (int i = 0; i < (int)keys.size(); i++) {
-            S j = S::number(total ? 0 : i);
-            auto k = keys[i];
-            o["branch_multipliers"][k] = total ? 1. : f.value("a" + j);
-            if (o["model"] == "Z")
-                o["z"][k] = impedance(j);
-            else {
-                double scale = 1000. / (total ? 3. : 1.);
-                o["pq"][k] = {scale * f.value("p" + j), scale * f.value("q" + j)};
-            }
-        }
-        if (o["model"] == "ZIP")
-            for (auto k : {"zip_p", "zip_q"})
-                o[k] = {f.value(S(k) + "0"), f.value(S(k) + "1"), f.value(S(k) + "2")};
-    }
-    return true;
-}
-
+#include "canvas.hpp"
+#include "properties.hpp"
+#include "diagnosis.hpp"
 static Json example() {
     return loadNetwork(std::filesystem::path(QCoreApplication::applicationDirPath().toStdWString()) /
                        "subestacion.json");
+}
+static Json phaseExample() {
+    return loadNetwork(std::filesystem::path(QCoreApplication::applicationDirPath().toStdWString()) /
+                       "desbalance_C.json");
 }
 struct Window : QMainWindow {
     Json n;
@@ -693,6 +37,77 @@ struct Window : QMainWindow {
     S selected = "transformers/T1", path;
     bool dirty = false;
     int layer = 0;
+    diagnosis::Index index;
+    diagnosis::Limits limits;
+    QComboBox *phaseBox=new QComboBox;
+    QPushButton *diagnose=new QPushButton, *worst=new QPushButton, *heaviest=new QPushButton, *neutralPeak=new QPushButton;
+    bool busy=false;
+    int phaseMode() const { return phaseBox->currentIndex(); }
+    void refreshIndicators() {
+        if (index.points.isEmpty()) return;
+        int total=0, hidden=0;
+        for (auto it=index.points.cbegin();it!=index.points.cend();++it) {
+            const auto &p=it.value();
+            auto item=items.value(p.key);
+            if (!item) continue;
+            auto mark=map->nodes.value(p.key);
+            auto warnings=p.warnings(limits);
+            item->alert=!warnings.isEmpty();
+            if (item->alert) {
+                ++total;
+                if (!mark && networkView()) ++hidden;
+            }
+            if (!layer && !p.fault) {
+                item->detail=p.label(phaseMode(),false);
+                if (!p.bus) {
+                    auto &e=*data.value(p.key);
+                    item->detail+="|"+(p.transformer ? txt(e,"group") : fmt(e.at("length_km"),3)+" km");
+                }
+                if (mark) mark->detail=p.label(phaseMode(),true);
+            }
+            auto hint=p.key.section('/',1)+"  ·  "+p.name+"\n"+p.detail();
+            if (!warnings.empty()) hint+="\n"+warnings.join("\n");
+            if (layer && !p.fault) hint+="\n"+S(item->detail).replace("|"," · ");
+            item->setToolTip(hint);
+            item->update();
+            if (mark) {
+                mark->alert=item->alert;
+                mark->setToolTip(hint);
+                mark->update();
+            }
+        }
+        const auto &lo=index.points.constFind(index.lowest).value();
+        const auto &hi=index.points.constFind(index.highest).value();
+        worst->setText("V mín.  "+lo.key.section('/',1)+"  "+lo.label(0,true)+" pu");
+        worst->setToolTip("Ir a la menor tensión de toda la red\nMáxima  "+hi.key.section('/',1)+"  "+
+                          diagnosis::channel(hi.high)+" "+fmt(*hi.v[hi.high],3)+" pu");
+        heaviest->setVisible(!index.peak.isEmpty());
+        if (!index.peak.isEmpty()) {
+            const auto &i=index.points.constFind(index.peak).value();
+            heaviest->setText("I máx.  "+i.key.section('/',1)+"  "+i.label(0,true));
+            heaviest->setToolTip("Mayor corriente de fase de líneas y secundarios, en A. No equivale a mayor utilización.");
+        }
+        neutralPeak->setVisible(!index.maxNeutral.isEmpty());
+        if (!index.maxNeutral.isEmpty()) {
+            const auto &point=index.points.constFind(index.maxNeutral).value();
+            neutralPeak->setText("IN máx.  "+point.key.section('/',1)+"  "+fmt(*point.neutral,1)+" A");
+            neutralPeak->setToolTip("Centrar la línea con mayor corriente de neutro.");
+        }
+        diagnose->setText("Diagnóstico   "+S::number(total)+(total==1?" alerta":" alertas")+
+            (hidden ? " · "+S::number(hidden)+(hidden==1?" oculta":" ocultas") : S{})+
+            (index.missing ? " · "+S::number(index.missing)+" sin límite" : S{}));
+        diagnose->setToolTip(S::number(index.missing)+" líneas sin todos los límites de corriente.\n"
+                             "Toda la red · Ctrl+K para buscar, ordenar y ajustar umbrales.");
+        diagnose->setStyleSheet(total ? "background:#ffe3d8;color:#922e17;font-weight:bold;"
+                                      : index.missing ? "background:#fff1cd;color:#714907;font-weight:bold;"
+                                                      : "background:#006f67;color:white;font-weight:bold;");
+    }
+    void openIssues() {
+        auto key=diagnosis::browse(this,index,limits,map->membership,map->hidden);
+        refreshIndicators();
+        if (!key.isEmpty()) locate(key);
+        else choose(selected);
+    }
     feeder::View *map = new feeder::View;
     feeder::Overview *mini = new feeder::Overview(map);
     QStackedWidget *stack = new QStackedWidget;
@@ -967,10 +382,9 @@ struct Window : QMainWindow {
             double bx = x[k], y = heights[depth[k]];
             int b = bus["id"];
             auto c = tint(k);
-            double v = std::abs(ll(b));
-            S value = layer == 1 ? unit(bus["v_ll"]) : fmt(v / bus["v_ll"].get<double>(), 3);
+            S value = layer == 1 ? unit(bus["v_ll"]) : index.points.constFind(k)->label(phaseMode(),true);
             if (layer == 2 || layer == 3)
-                value = unit(v);
+                value = "AB "+unit(std::abs(ll(b)));
             map->place(k, id(b), value, c, 0, true, {bx, y}, tip(k));
             auto loads = devices.value(k);
             double splitY = heights[depth[k] + 1] - 78;
@@ -1040,7 +454,7 @@ struct Window : QMainWindow {
                     auto z = tx ? sol.transformerLosses.at(code) : sol.segmentPowers.at(code);
                     note = fmt(z.real(), 0) + " W";
                 } else if (!layer && !tx)
-                    note = fmt(std::abs(sol.branchCurrents.at("line:" + code + ":a")), 1) + " A";
+                    note = index.points.constFind(link)->label(phaseMode(),true);
                 map->place(link, str(code), note, col, tx ? 2 : 1, true, {px, h - 39}, tip(link));
             }
         }
@@ -1048,6 +462,7 @@ struct Window : QMainWindow {
         map->highlight(selected);
         mini->reset();
         fillLegend();
+        refreshIndicators();
     }
     void fillLegend() {
         while (auto item = legendRow->takeAt(0)) {
@@ -1138,20 +553,17 @@ struct Window : QMainWindow {
         dirty = true;
     }
     void load(Json next, bool record = true, bool fit = false) {
-        if (next.contains("layout")) {
-            if (!next["layout"].is_object())
-                throw NetworkError("Disposición inválida.");
-            for (auto &xy : next["layout"]) {
-                auto z = pairComplex(xy);
-                if (std::abs(z) > 1e8)
-                    throw NetworkError("Posición fuera del lienzo.");
-            }
-        }
-        auto result = solveNetwork(upgrade(next));
-        if (record)
-            snapshot();
-        n = result.topology.network;
-        sol = std::move(result);
+        if (busy) throw NetworkError("Ya hay un cálculo en curso.");
+        QScopedValueRollback<bool> guard(busy,true);
+        auto result=background::calculate(this,[net=std::move(next)]() mutable {
+            auto solution=solveNetwork(upgrade(std::move(net)));
+            auto info=diagnosis::inspect(solution);
+            return std::make_pair(std::move(solution),std::move(info));
+        });
+        if (record) snapshot();
+        sol=std::move(result.first);
+        index=std::move(result.second);
+        n=sol.topology.network;
         draw();
         if (fit) {
             canvas->fit();
@@ -1164,8 +576,9 @@ struct Window : QMainWindow {
         auto &b = back ? redo : undo;
         if (a.empty())
             return;
-        b.push_back(n);
+        auto previous=n;
         load(a.back(), false);
+        b.push_back(std::move(previous));
         a.pop_back();
         dirty = true;
     }
@@ -1380,11 +793,14 @@ struct Window : QMainWindow {
         return sol.voltages.at(k + pair[0]) - sol.voltages.at(k + pair[1]);
     }
     S busLabel(int b) const { return busText(*data.value("buses/" + id(b))); }
-    void locate(const S &k) {
+    void locate(S k) {
         if (!items.contains(k))
             return;
-        if (!map->nodes.contains(k))
-            applyFilter({});
+        if (!map->nodes.contains(k)) {
+            auto hidden=map->hidden;
+            hidden.remove(map->membership.value(k));
+            applyFilter(hidden);
+        }
         choose(k);
         if (networkView()) {
             map->focusKey(k);
@@ -1538,8 +954,10 @@ struct Window : QMainWindow {
             statusBar()->showMessage("Añade una línea para analizar sus flujos.", 4500);
             return;
         }
+        int mode=phaseMode();
+        auto phase=mode && !layer ? diagnosis::phase(mode<5?mode-1:mode-5).toLower() : S{};
         study::FlowDialog dialog(this, sol,
-                                 selected.startsWith("segments/") ? data[selected]->at("id").get<Key>() : "");
+                                 selected.startsWith("segments/") ? data[selected]->at("id").get<Key>() : "", phase);
         dialog.exec();
     }
     void draw() {
@@ -1566,9 +984,9 @@ struct Window : QMainWindow {
                 auto key = c == "buses" ? Key{} : o["id"].get<Key>();
                 if (c == "buses") {
                     int b = o["id"];
-                    double v = std::abs(ll(b)), vn = nominal.at(b);
+                    double vn = nominal.at(b);
                     name = id(b) + "  " + name;
-                    note = unit(v) + "   ·   " + fmt(v / vn, 3) + " pu";
+                    note = !layer ? index.points.constFind(k)->label(phaseMode(),false) : "AB "+unit(std::abs(ll(b)));
                     if (layer == 1)
                         note = "Nominal   " + unit(vn);
                     col = vn >= 1000 ? blue : teal;
@@ -1578,8 +996,7 @@ struct Window : QMainWindow {
                     parents[root(end)] = k;
                     if (c == "segments") {
                         name = str(key);
-                        auto current = std::abs(sol.branchCurrents.at("line:" + key + ":a"));
-                        note = fmt(current) + " A|" + fmt(o["length_km"], 3) + " km";
+                        note = index.points.constFind(k)->label(phaseMode(),false) + "|" + fmt(o["length_km"], 3) + " km";
                         if (layer == 1)
                             note = id(start) + " → " + id(end) + "|" + unit(nominal.at(start));
                         if (layer == 2) {
@@ -1730,6 +1147,7 @@ struct Window : QMainWindow {
                          " barras      •      " + power(p) + "      •      FP " +
                          (std::abs(p) < 1e-7 ? S("—") : fmt(powerFactor(p), 3)) + "      •      " +
                          S::number(sol.iterations) + " iter.");
+        metrics->setToolTip(metrics->text());
         setWindowTitle("Simulador trifásico   /   " + txt(n, "name"));
         makeMap();
         choose(items.contains(selected) && (!networkView() || map->nodes.contains(selected)) ? selected
@@ -1816,7 +1234,14 @@ struct Window : QMainWindow {
         analyze->setVisible(c == "segments");
         if (device)
             toggle->setText(o.value("enabled", true) ? "Desconectar" : "Conectar");
+        if (auto it=index.points.constFind(k);it!=index.points.cend()) {
+            auto messages=it->warnings(limits);
+            line=(messages.isEmpty()?S{}:messages.join("\n")+"\n")+
+                 it->detail()+"\n\n"+line;
+        }
         details->setText(line);
+        if (auto scroll=details->parentWidget()->parentWidget())
+            if (auto area=qobject_cast<QScrollArea*>(scroll)) area->verticalScrollBar()->setValue(0);
     }
     void save() {
         auto file = QFileDialog::getSaveFileName(this, "Guardar red", path.isEmpty() ? "Red.json" : path,
@@ -1842,7 +1267,7 @@ struct Window : QMainWindow {
         return r == QMessageBox::Discard;
     }
     void closeEvent(QCloseEvent *e) override {
-        if (discard())
+        if (!busy && discard())
             e->accept();
         else
             e->ignore();
@@ -1850,8 +1275,8 @@ struct Window : QMainWindow {
     void replace(Json a, S file = {}) {
         if (!discard())
             return;
-        map->hidden.clear();
         load(a, false, true);
+        if (!map->hidden.isEmpty()) applyFilter({});
         path = file;
         dirty = false;
         undo.clear();
@@ -1890,13 +1315,14 @@ struct Window : QMainWindow {
     }
     void results() {
         QDialog d(this);
-        d.resize(940, 570);
-        d.setWindowTitle("Barras · tensiones RMS entre líneas");
+        d.resize(1180, 570);
+        d.setWindowTitle("Barras · tensiones RMS y fase de menor tensión");
         auto l = new QVBoxLayout(&d);
-        auto table = new QTableWidget(n["buses"].size(), 8);
+        auto table = new QTableWidget(n["buses"].size(), 13);
+        table->setObjectName("busResults");
         l->addWidget(table);
         table->setHorizontalHeaderLabels(
-            {"Barra", "Nombre", "Base LL (V)", "AB (V)", "BC (V)", "CA (V)", "AB (pu)", "Mín. (pu)"});
+            {"Barra", "Nombre", "Base LL (V)", "AB (V)", "BC (V)", "CA (V)", "AN (V)", "BN (V)", "CN (V)", "AB (pu)", "Mín. LL pu", "Mín. pu", "Par mín."});
         table->setEditTriggers(QAbstractItemView::NoEditTriggers);
         table->setSelectionBehavior(QAbstractItemView::SelectRows);
         table->verticalHeader()->hide();
@@ -1908,22 +1334,36 @@ struct Window : QMainWindow {
             table->setItem(i, 0, new QTableWidgetItem(id(k)));
             table->setItem(i, 1, new QTableWidgetItem(txt(b, "name")));
             int j = 2;
-            for (double a : {v, x, y, z, x / v, std::min({x, y, z}) / v}) {
-                auto it = new QTableWidgetItem;
-                it->setData(Qt::DisplayRole, std::round(a * 10000) / 10000.);
-                table->setItem(i, j++, it);
+            const auto &p=index.points.constFind("buses/"+id(k)).value();
+            auto numeric=[&](double a) {
+                auto it=new QTableWidgetItem;
+                it->setData(Qt::DisplayRole,std::round(a*10000)/10000.);
+                table->setItem(i,j++,it);
+            };
+            for (double a:{v,x,y,z}) numeric(a);
+            for (int phase=0;phase<3;++phase) {
+                if (p.v[phase]) numeric(*p.v[phase]*v/std::sqrt(3.));
+                else table->setItem(i,j++,new QTableWidgetItem("—"));
+            }
+            numeric(x/v);
+            numeric(std::min({x,y,z})/v);
+            numeric(*p.v[p.low]);
+            table->setItem(i,j,new QTableWidgetItem(diagnosis::channel(p.low)));
+            if (*p.v[p.low]<limits.low-1e-9) {
+                table->item(i,j-1)->setForeground(red);
+                table->item(i,j)->setForeground(red);
             }
             ++i;
         }
         table->setSortingEnabled(true);
+        table->sortItems(11,Qt::AscendingOrder);
+        table->horizontalHeader()->setMinimumSectionSize(83);
         table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         connect(table, &QTableWidget::cellDoubleClicked, &d, [&](int i, int) {
-            choose("buses/" + table->item(i, 0)->text());
-            canvas->resetTransform();
-            locate(selected);
+            locate("buses/" + table->item(i, 0)->text());
             d.accept();
         });
-        l->addWidget(new QLabel("Doble clic para centrar una barra en el diagrama."));
+        l->addWidget(new QLabel("Mín. pu considera todas las tensiones disponibles. El guion indica ausencia de neutro local. Doble clic para centrar."));
         d.exec();
     }
     void raw() {
@@ -1953,7 +1393,7 @@ struct Window : QMainWindow {
         auto top = new QToolBar;
         top->setMovable(false);
         l->addWidget(top);
-        auto brand = new QLabel("   TRIFÁSICO    /    3.2    ");
+        auto brand = new QLabel("   TRIFÁSICO    /    3.3    ");
         brand->setStyleSheet("font-weight:700; color:#94ebdc;font-size:15px");
         top->addWidget(brand);
         auto act = [&](S name, auto fn, S key = "") {
@@ -1995,18 +1435,39 @@ struct Window : QMainWindow {
         act("Barras", [this] { results(); });
         act("Red JSON", [this] { raw(); });
         act("Casos", [this] {
-            QStringList all{"Parque industrial · 5 alimentadores", "Subestación MT / BT"};
+            QStringList all{"Parque industrial · 5 alimentadores", "Subestación MT / BT", "Desbalance · carga solo en C"};
             for (auto &e : exampleNetworks())
                 all << str(e.first);
             auto a = QInputDialog::getItem(this, "Casos de estudio", "Escenario", all, 0, false);
             if (!a.isEmpty())
-                replace(all.indexOf(a) > 1    ? exampleNetwork(all.indexOf(a) - 2)
+                replace(all.indexOf(a) > 2    ? exampleNetwork(all.indexOf(a) - 3)
+                        : all.indexOf(a) == 2 ? phaseExample()
                         : all.indexOf(a) == 1 ? example()
                                               : editing::campus());
         });
         metrics->setMinimumHeight(40);
         metrics->setStyleSheet("background:#dff3ed;color:#14534b; font-weight:600;");
-        l->addWidget(metrics);
+        metrics->setMinimumWidth(0);
+        metrics->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        metrics->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        metrics->setTextFormat(Qt::PlainText);
+        auto strip=new QWidget;
+        strip->setStyleSheet("QWidget#statusStrip{background:#dff3ed;} QPushButton{font-size:12px;font-weight:600;padding:5px;}");
+        strip->setObjectName("statusStrip");
+        auto bar=new QHBoxLayout(strip);
+        bar->setContentsMargins(6,2,10,2);
+        bar->addWidget(metrics,1);
+        bar->addWidget(worst);
+        bar->addWidget(heaviest);
+        bar->addWidget(neutralPeak);
+        bar->addWidget(diagnose);
+        l->addWidget(strip);
+        connect(worst,&QPushButton::clicked,this,[this]{locate(index.lowest);});
+        connect(heaviest,&QPushButton::clicked,this,[this]{locate(index.peak);});
+        connect(neutralPeak,&QPushButton::clicked,this,[this]{locate(index.maxNeutral);});
+        connect(diagnose,&QPushButton::clicked,this,[this]{openIssues();});
+        auto issuesKey=new QShortcut(QKeySequence("Ctrl+K"),this);
+        connect(issuesKey,&QShortcut::activated,this,[this]{openIssues();});
         auto splitPanel = new QSplitter;
         l->addWidget(splitPanel, 1);
         auto left = new QWidget;
@@ -2075,6 +1536,7 @@ struct Window : QMainWindow {
         leftBox->addWidget(mode);
         connect(mode, &QComboBox::currentIndexChanged, this, [this](int i) {
             layer = i;
+            phaseBox->setEnabled(!layer);
             draw();
         });
         leftBox->addStretch();
@@ -2090,6 +1552,17 @@ struct Window : QMainWindow {
         viewMode->addItems({"Alimentadores", "Editor unifilar"});
         viewMode->setMinimumWidth(161);
         row->addWidget(viewMode);
+        phaseBox->setObjectName("phaseMode");
+        phaseBox->addItems({"Extremos · I máx / V mín","Fase A · IA / AN","Fase B · IB / BN","Fase C · IC / CN",
+                            "Neutro · IN / VN","Par AB · IA / AB","Par BC · IB / BC","Par CA · IC / CA"});
+        phaseBox->setToolTip("Operación · tensiones en pu, neutro referido a B0 en V. Sin neutro local se indica —. "
+                             "Las capas de potencia y pérdidas muestran totales.");
+        phaseBox->setMinimumWidth(188);
+        row->addWidget(phaseBox);
+        connect(phaseBox,&QComboBox::currentIndexChanged,this,[this] {
+            refreshIndicators();
+            stack->currentWidget()->setFocus();
+        });
         filters->setMenu(menu);
         filters->setPopupMode(QToolButton::InstantPopup);
         filters->setStyleSheet(
@@ -2099,6 +1572,8 @@ struct Window : QMainWindow {
         row->addWidget(filters);
         legendRow->setContentsMargins(0, 0, 0, 0);
         legendRow->setSpacing(4);
+        legend->setMinimumWidth(0);
+        legend->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
         row->addWidget(legend, 1);
         auto zoom = [this](double amount) {
             if (networkView())
@@ -2138,7 +1613,7 @@ struct Window : QMainWindow {
                 "L / T / C / B / A     Línea, transformador, carga, banco o falla\n"
                 "F2 o Intro     Editar propiedades\nEspacio     Conectar o desconectar\nF     Centrar el "
                 "equipo\n"
-                "Ctrl+F     Buscar conexiones\nCtrl+L     Estudiar flujos\nCtrl+0     Ajustar vista\n"
+                "Ctrl+K     Diagnóstico de toda la red\nCtrl+F     Buscar conexiones\nCtrl+L     Estudiar flujos\nCtrl+0     Ajustar vista\n"
                 "Ctrl+Z / Ctrl+Y     Deshacer o rehacer\n\n"
                 "En un enlace, la barra activa es la de destino. Al duplicarlo se crea una salida paralela "
                 "desde la barra de origen, con barra final propia, sin copiar equipos aguas abajo.");
@@ -2157,8 +1632,10 @@ struct Window : QMainWindow {
             mini->setVisible(!index);
             if (!items.isEmpty() && !index && !map->nodes.contains(selected))
                 applyFilter({});
-            if (!items.empty())
+            if (!items.empty()) {
                 fitActive();
+                refreshIndicators();
+            }
             stack->currentWidget()->setFocus();
         };
         connect(viewMode, &QComboBox::currentIndexChanged, this, changeView);
@@ -2227,7 +1704,7 @@ struct Window : QMainWindow {
         derive = button(rightBox, "Derivar en línea", [this] { split(); });
         removeButton = button(rightBox, "Eliminar     Supr", [this] { remove(); });
 
-        auto solve = new QLabel("●   Cálculo verificado\n      LCK y balance de potencia");
+        auto solve = new QLabel("✓   LCK y balance verificados\n      Límites en Diagnóstico");
         solve->setStyleSheet("color:#00796f;font-size:12px;");
         rightBox->addWidget(solve);
         splitPanel->addWidget(right);
@@ -2245,10 +1722,11 @@ struct Window : QMainWindow {
         };
         statusBar()->showMessage(
             "  Rueda para ampliar  ·  Arrastra el fondo para desplazarte  ·  Doble clic para editar  ·  "
-            "Valores RMS  ·  Corriente de fase A  ·  Tensión AB en pu en la vista de operación");
+            "Operación · fases en pu, neutro en V   ·   Ctrl+K Diagnóstico");
         load(editing::campus(), false);
     }
 };
+#include "editor_check.hpp"
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setStyle("Fusion");
@@ -2269,267 +1747,7 @@ int main(int argc, char **argv) {
     try {
         Window w;
         if (app.arguments().contains("--check")) {
-            QFile::remove("editor-error.txt");
-            w.show();
-            app.processEvents();
-            w.map->fit();
-            app.processEvents();
-            if (!w.grab().save("alimentadores.png"))
-                return 17;
-            auto campus = w.n;
-            if (w.map->roots.size() != 5 || w.map->nodes.size() != w.items.size())
-                return 18;
-            auto &scene = w.map->sceneData;
-            for (auto *node : w.map->nodes) {
-                for (auto other : scene.items(node->sceneBoundingRect(), Qt::IntersectsItemBoundingRect)) {
-                    if (auto mark = dynamic_cast<feeder::Mark *>(other);
-                        mark && mark != node &&
-                        mark->sceneBoundingRect().intersects(node->sceneBoundingRect())) {
-                        qCritical() << "Colisión" << node->key << node->pos() << mark->key << mark->pos();
-                        return 19;
-                    }
-                }
-            }
-            auto first = w.map->roots.front();
-            w.applyFilter({first});
-            if (w.map->nodes.contains(first) || w.n != campus)
-                return 20;
-            w.locate(first);
-            if (w.selected != first || !w.map->nodes.contains(first))
-                return 21;
-            auto *board = w.map->viewport();
-            auto hit = [&](S key) {
-                QTest::mouseClick(board, Qt::LeftButton, {}, w.map->mapFromScene(w.map->nodes[key]->pos()));
-            };
-            auto count = w.n["loads"].size();
-            w.map->fit();
-            hit("loads/C1");
-            if (w.selected != "loads/C1")
-                return 22;
-            QTest::keyClick(board, Qt::Key_D, Qt::ControlModifier);
-            if (w.n["loads"].size() != count + 1 || w.historyTools.size() != 1)
-                return 23;
-            QTest::keyClick(board, Qt::Key_Delete);
-            if (w.n != campus)
-                return 24;
-            w.choose("loads/C1");
-            QTest::keyClick(board, Qt::Key_C, Qt::ControlModifier);
-            w.choose("buses/B2");
-            QTest::keyClick(board, Qt::Key_V, Qt::ControlModifier);
-            if (w.n["loads"].back().at("bus") != 2)
-                return 25;
-            w.history(true);
-            w.choose("buses/B2");
-            QTest::keyClick(board, Qt::Key_R);
-            if (w.n["loads"].size() != count + 1)
-                return 26;
-            w.history(true);
-            w.choose("buses/B2");
-            QTest::keyClick(board, Qt::Key_1, Qt::AltModifier);
-            if (w.n["loads"].size() != count + 1)
-                return 27;
-            w.history(true);
-            bool refused = false;
-            try {
-                w.repeat(0, 4);
-            } catch (const NetworkError &) {
-                refused = true;
-            }
-            if (!refused || w.n != campus)
-                return 35;
-            w.choose("segments/L1");
-            w.duplicateNow();
-            if (w.n["buses"].size() != campus["buses"].size() + 1 || w.n["loads"] != campus["loads"])
-                return 28;
-            w.remove();
-            if (w.n != campus)
-                return 29;
-            w.choose("transformers/T4");
-            w.duplicateNow();
-            if (w.n["buses"].back()["v_ll"] != 400)
-                return 30;
-            w.history(true);
-            w.choose("buses/B0");
-            w.remove();
-            if (w.n != campus || w.removeButton->isEnabled())
-                return 31;
-            w.choose("segments/L1");
-            if (w.removeButton->isEnabled())
-                return 36;
-            w.choose("loads/C4");
-            if (!w.removeButton->isEnabled())
-                return 37;
-            w.copyTool();
-            w.choose("segments/L1");
-            w.map->fit();
-            app.processEvents();
-            w.statusBar()->clearMessage();
-            w.grab().save("red.png");
-            auto layerBox = w.findChild<QComboBox *>("layer");
-            layerBox->setCurrentIndex(2);
-            w.applyFilter({"segments/L11", "segments/L7", "segments/L20"});
-            w.map->fit();
-            app.processEvents();
-            w.grab().save("detalle-red.png");
-            w.applyFilter({});
-            layerBox->setCurrentIndex(0);
-            w.historyTools.clear();
-            w.renderRecent();
-            w.undo.clear();
-            w.redo.clear();
-            w.dirty = false;
-            w.selected = "transformers/T1";
-            w.viewMode->setCurrentIndex(1);
-            w.load(example(), false, true);
-            w.canvas->fit();
-            app.processEvents();
-            if (!w.grab().save("unifilar.png"))
-                return 2;
-            {
-                study::FlowDialog dialog(&w, w.sol, "L3");
-                if (!dialog.check())
-                    return 13;
-            }
-            w.connections(true);
-            if (w.warning("segments/L2", 20).isEmpty() || w.warning("loads/C1", 1).isEmpty() ||
-                !w.warning("segments/L2", 30).isEmpty() || w.warning("segments/L1", 20).isEmpty() ||
-                w.warning("buses/B0", 10).isEmpty() || !w.warning("loads/C2", 20).isEmpty())
-                return 14;
-            auto initial = w.n;
-            auto crowded = initial;
-            for (auto it = w.items.begin(); it != w.items.end(); ++it)
-                crowded["layout"][it.key().toStdString()] = {0, 0};
-            w.load(crowded, false);
-            auto clear = [&]() {
-                for (auto a : w.items) {
-                    for (auto b : w.items)
-                        if (a != b &&
-                            a->sceneBoundingRect().adjusted(-5, -5, 5, 5).intersects(b->sceneBoundingRect()))
-                            return false;
-                    for (auto it = w.wires.begin(); it != w.wires.end(); ++it) {
-                        if (it.key() == a->key || w.parents[it.key()] == a->key)
-                            continue;
-                        if (it.value()->path().intersects(a->sceneBoundingRect().adjusted(-4, -4, 4, 4)))
-                            return false;
-                    }
-                }
-                return true;
-            };
-            if (!clear())
-                return 15;
-            for (auto a : w.items) {
-                for (auto xy : {QPointF(1e5, 1e5), QPointF(-1e5, -1e5)}) {
-                    a->setPos(xy);
-                    if (!clear() || std::abs(a->y() - a->track) > 10)
-                        return 16;
-                }
-            }
-            w.load(initial, false, true);
-            w.choose("segments/L3");
-            auto combo = w.findChild<QComboBox *>("layer");
-            w.statusBar()->clearMessage();
-            combo->setCurrentIndex(2);
-            app.processEvents();
-            w.grab().save("mapa.png");
-            combo->setCurrentIndex(0);
-
-            auto a = w.n;
-            w.resize(1280, 720);
-            app.processEvents();
-            w.canvas->fit();
-            app.processEvents();
-            w.grab().save("compacta.png");
-            auto spot = [&](S k, int dy = 0) {
-                return w.canvas->mapFromScene(w.items[k]->pos() + QPointF(0, dy));
-            };
-            auto *view = w.canvas->viewport();
-            QTest::mouseClick(view, Qt::LeftButton, {}, spot("loads/C2", 10));
-            if (w.selected != "loads/C2")
-                return 5;
-            QTest::mousePress(view, Qt::LeftButton, {}, spot("loads/C2", -22));
-            QTest::mouseMove(view, spot("buses/B20"));
-            QTest::mouseRelease(view, Qt::LeftButton, {}, spot("buses/B20"));
-
-            if (w.n["loads"][1]["bus"] != 20)
-                return 3;
-            w.history(true);
-            if (w.n != a)
-                return 4;
-            w.choose("loads/C2");
-            w.toggle->click();
-            if (w.sol.loadPowers.at("C2") != Complex{})
-                return 6;
-            w.history(true);
-            auto accept = [] {
-                QTimer::singleShot(0, [] {
-                    if (auto d = dynamic_cast<QDialog *>(QApplication::activeModalWidget()))
-                        d->accept();
-                });
-            };
-            accept();
-            w.create("segments", 10);
-            if (w.n["buses"].size() != 6)
-                return 7;
-            accept();
-            w.create("loads", 31);
-            if (w.n["loads"].size() != 3)
-                return 8;
-            accept();
-            w.edit("transformers/T1");
-            accept();
-            w.edit("buses/B0");
-            accept();
-            w.create("transformers", 1);
-            if (w.n["transformers"].size() != 2)
-                return 11;
-            accept();
-            w.create("banks", 31);
-            w.choose("segments/L2");
-            accept();
-            w.split();
-            if (w.n["segments"].size() != 5)
-                return 12;
-            accept();
-            w.edit("loads/C2");
-            if (w.n["loads"][1]["model"] != "ZIP")
-                return 9;
-            QTemporaryDir dir;
-            auto file = std::filesystem::path(dir.path().toStdWString()) / "red.json";
-            saveNetwork(w.n, file);
-            if (loadNetwork(file) != w.n)
-                return 10;
-            for (int i = 0; i < 13; i++)
-                w.load(exampleNetwork(i), false);
-            // Validate the complete UI pipeline, including both scenes and lookup across hidden feeders.
-            Json large = {{"name", "Red de prueba de 1000 barras"},
-                          {"source", {{"v_ll", 12000}}},
-                          {"buses", Json::array()},
-                          {"segments", Json::array()}};
-            for (int i = 0; i < 1000; ++i) {
-                large["buses"].push_back({{"id", i}, {"v_ll", 12000}});
-                if (!i)
-                    continue;
-                auto line = editing::newSegment(i);
-                line["from_bus"] = (i - 1) / 2;
-                large["segments"].push_back(line);
-            }
-            large["loads"].push_back(
-                {{"id", "fin"}, {"kind", "LN"}, {"bus", 999}, {"model", "Z"}, {"z", {{"a", {2500., 0.}}}}});
-            w.viewMode->setCurrentIndex(0);
-            w.load(large, false, true);
-            app.processEvents();
-            if (w.map->nodes.size() != 2000 || w.items.size() != 2000 || w.map->roots.size() != 2)
-                return 32;
-            const S last = "loads/fin";
-            w.applyFilter({w.map->membership.value(last)});
-            if (w.map->nodes.contains(last))
-                return 33;
-            w.locate(last);
-            if (w.selected != last || !w.map->nodes.contains(last) ||
-                !w.map->viewport()->rect().contains(
-                    w.map->mapFromScene(w.map->nodes.value(last)->scenePos())))
-                return 34;
-            return 0;
+            return checkEditor(w, app);
         }
         w.showMaximized();
         QTimer::singleShot(0, w.canvas, [&] { w.fitActive(); });

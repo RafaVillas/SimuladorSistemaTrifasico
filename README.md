@@ -4,10 +4,37 @@ Editor unifilar y motor de cálculo por fase en C++20 para redes radiales. Funci
 
 ![Esquema de cinco alimentadores con los parámetros de la línea Norte](docs/alimentadores.png)
 
-## Versión 3.2 · vista de alimentadores
+## Versión 3.3 · diagnóstico por fase
+
+En **Casos → Desbalance · carga solo en C**, observa L1 y B1. A está a 0 A y AB se mantiene en 1,000 pu. C y el neutro conducen 52,49 A y la carga recibe 209,95 V entre C y N. El ejemplo asigna 60 A a cada fase y 40 A al neutro para provocar un aviso de sobrecarga. Son datos sintéticos.
+
+### Leer los dos diagramas
+
+- En **Operación**, el selector junto al tipo de diagrama cambia los rótulos sin recalcular ni mover símbolos. **Extremos** muestra la corriente de fase más alta de cada línea o secundario, y la menor tensión de cada barra entre las mediciones disponibles. Las letras identifican la magnitud, con desempate en orden A, B, C y luego AB, BC, CA. Cada barra se evalúa en su nivel nominal, con base LL para pares y LL/√3 para fase-neutro.
+- **A, B, C** usan el neutro local para las tensiones. **AB, BC, CA** muestran la tensión del par y la corriente de su primera fase. **Neutro** muestra IN de línea y el desplazamiento del neutro de barra respecto de B0 en V. Si falta una referencia se indica con un guion o «Sin N». Las corrientes de secundario corresponden a los devanados, sin inferir un neutro de línea.
+- Las potencias de consumos y bancos y las capas de flujo y pérdidas son totales. En **Flujos y fasores** el conductor se preselecciona desde Operación, cuando existe en la línea. Su tabla inferior sigue mostrando totales.
+- Pulsa los indicadores superiores de mínima tensión, máxima corriente de fase y máxima corriente de neutro para centrar sus equipos. Las advertencias se evalúan en todas las fases independientemente del selector. El color del alimentador se conserva. Los avisos se identifican con una marca de exclamación en Alimentadores y un borde rojo en el unifilar.
+
+### Diagnóstico de toda la red · Ctrl+K
+
+Se pueden buscar equipos por nombre, identificador, salida o aviso, ordenar numéricamente y filtrar filas. Un doble clic revela la salida correspondiente sin quitar los demás filtros. El diagnóstico incluye barras, líneas, transformadores y fallas conectadas. El número mostrado cuenta equipos con al menos un aviso.
+
+Los valores iniciales de exploración son 0,95–1,05 pu, 10 % de desbalance de corriente y 20 % de IN respecto de la mayor corriente de fase. Pueden cambiarse durante la sesión. El desbalance se calcula como 100 × máx |Ik − media| / media, con las tres magnitudes RMS. Se omite el cociente cerca de corriente nula. Esta medida no equivale al cociente de componentes de secuencia. Los umbrales son orientativos y no certifican cumplimiento normativo.
+
+En **Editar propiedades** de una línea, introduce solo las corrientes admisibles que conozcas. En JSON son opcionales, por ejemplo `"ampacity_a": {"a": 60, "b": 60, "c": 60, "n": 40}`. El uso es el mayor porcentaje de los conductores presentes con límite declarado. La falta de límites aparece explícitamente en el panel. Para T1 y otros transformadores se compara la corriente de cada fase secundaria con Sn / (√3 VLL secundaria), además de la relación de potencias del inspector.
+
+### Ejecución y exportación
+
+La solución de red y los indicadores se preparan fuera del hilo gráfico. Qt conserva el dibujo y la aplicación del resultado. Durante los cálculos largos se puede cancelar y descartar el resultado. El caso previo se conserva. Un cambio de fase solo actualiza los rótulos.
+
+En el CSV de ramas, los puertos acoplados `tx_h` y `tx_l` tienen R y X vacías, coherentes con el valor nulo en JSON. Un conductor ideal conserva ceros. La consola indica la ruta y termina con error si falla la escritura. En una exportación por lotes pueden quedar archivos previos al fallo.
+
+Para probar esta rama en Windows, ejecuta **COMPILAR.cmd** antes de **INICIAR.cmd** si ya existe un ejecutable anterior. El archivo ACTUALIZAR.cmd se reserva para main.
+
+## Vista de alimentadores
 
 1. Abre **Alimentadores** para recorrer la red en un esquema ortogonal. El color identifica cada salida de la primera barra que separa dos o más enlaces. Si la red es una cadena, se usa la salida de B0. Haz clic en un nombre de color para aislarlo o vuelve a pulsarlo para recuperar la red completa. El menú de alimentadores permite combinar salidas.
-2. Cambia la capa de resultados y selecciona barras, dispositivos o líneas. La vista de operación muestra tensión AB por unidad en las barras, corriente de fase A en líneas y potencia activa de las cargas. El inspector ofrece el detalle. La rueda acerca y aleja, el fondo permite desplazarse y el mapa pequeño permite saltar a otra zona.
+2. Cambia la capa de resultados y selecciona barras, dispositivos o líneas. La vista de operación permite alternar fases, pares, neutro y extremos. El inspector ofrece el detalle. La rueda acerca y aleja, el fondo permite desplazarse y el mapa pequeño permite saltar a otra zona.
 3. Arrastra un equipo desde la izquierda a una barra o utiliza **Añadir por barra**. El menú contextual ofrece las acciones del elemento seleccionado. En **Editor unifilar** puedes mover los símbolos o arrastrar terminales para modificar las conexiones. Ambas vistas comparten selección, historial y solución.
 4. Los filtros solo modifican el esquema visible. El PDF representa la vista activa. Las métricas, el análisis y las tablas de resultados conservan el alcance de la red completa. El esquema muestra conectividad lógica, sin coordenadas geográficas.
 
@@ -72,7 +99,7 @@ Los resultados JSON incluyen `line_flows` con `sending`, `receiving` y `loss` en
 - Un clic selecciona. Un doble clic abre los parámetros. Arrastrar el cuerpo mueve el símbolo. Arrastrar el pequeño terminal circular a otra barra reasigna la alimentación y recalcula. El editor rechaza ciclos, huérfanos y líneas entre tensiones distintas.
 - Usa la rueda para acercar y alejar, arrastra el fondo para desplazarte y pulsa **Ordenar** para recuperar la distribución automática. **Ajustar** conserva las posiciones. Los cambios pueden deshacerse o rehacerse.
 - Desconecta o duplica consumos, bancos y fallas desde el inspector. Para quitar un alimentador, reasigna primero los equipos que dependen de él.
-- La vista de operación muestra tensión AB y corriente de fase A en las líneas. La capa de flujo usa potencia de envío. El inspector presenta las demás fases. La tabla de barras muestra valores reales y por unidad respecto de cada tensión nominal local.
+- La vista de operación indica junto al valor qué fase o par representa. La capa de flujo usa potencia de envío. El inspector presenta las demás fases. La tabla de barras muestra valores reales y por unidad respecto de cada tensión nominal local.
 - Para cambiar de forma simultánea varios niveles de tensión, usa **Red JSON** y actualiza las barras del mismo nivel y las tensiones nominales de los equipos que corresponda. La tensión de placa de una carga existente se conserva al reconectarla.
 
 ## Modelos
@@ -100,11 +127,10 @@ $env:PATH = 'C:\msys64\ucrt64\bin;' + $env:PATH
 ctest --preset mingw
 ```
 
-Los siete grupos de CTest incluyen compatibilidad con los ejemplos históricos, topología, transformadores, consumos, una red sintética de 1.000 barras y acciones del editor fuera de pantalla. **PRUEBAS.cmd** incluye además la comprobación nativa de la ventana clásica. El editor se comprueba con una red binaria de 1.000 barras a 12 kV y una carga monofásica en la última barra. Se verifica que las dos vistas contienen 2.000 elementos, se oculta el alimentador de esa carga y se localiza de nuevo. El refinamiento numérico calcula los residuos a partir de las corrientes de rama y conserva los controles de balance. La fluidez de la interfaz depende de la red y del equipo.
+Los ocho grupos de CTest incluyen exportaciones correctas y fallidas, compatibilidad con los ejemplos históricos, topología, transformadores, consumos, una red sintética de 1.000 barras y acciones del editor fuera de pantalla. **PRUEBAS.cmd** incluye además la comprobación nativa de la ventana clásica. El editor se comprueba con una red binaria de 1.000 barras a 12 kV y una carga monofásica en la última barra. Se verifica que las dos vistas contienen 2.000 elementos, se oculta el alimentador de esa carga y se localiza de nuevo. El refinamiento numérico calcula los residuos a partir de las corrientes de rama y conserva los controles de balance. La fluidez de la interfaz depende de la red y del equipo.
 
 ## Alcance
 
 Simulación sinusoidal estacionaria para estudio. Se utiliza una fuente y topología radial. Quedan fuera el flujo mallado, generación múltiple, saturación, transitorios, actuación de protecciones y verificación normativa. Los datos de ejemplo son ilustrativos.
 
 La documentación anterior de [cálculos](docs/CALCULOS.md), [gráficos](docs/GRAFICOS.md) y [experimentos](docs/EXPERIMENTOS.md) corresponde al laboratorio clásico. Para el editor actual consulta [RED.md](docs/RED.md).
-
