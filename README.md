@@ -1,96 +1,59 @@
-# Laboratorio trifásico C++ · IEE2123
+# Simulador de sistemas trifásicos
 
-Proyecto independiente C++20 para Windows. El ejecutable utiliza una ventana nativa y dibuja los gráficos directamente; sus cálculos y gráficos funcionan sin Python, servidor ni conexión a Internet.
+Editor unifilar y motor de cálculo por fase en C++20 para redes de distribución radiales. Funciona localmente en Windows. El ejemplo de inicio incluye una subestación de 12 kV a 400 V, dos alimentadores, una carga de potencia constante, otra ZIP desbalanceada y un banco de condensadores.
 
-## Ejecutar
+![Editor con la subestación seleccionada](docs/unifilar.png)
 
-Haz doble clic en **INICIAR.cmd**, o abre **bin/app/LaboratorioTrifasico.exe**. La carpeta `bin/app` incluye el ejecutable compilado en Windows con GCC/MinGW. Los escenarios están incorporados al programa; sus copias JSON también se entregan en `scenarios/`.
+## Inicio rápido
 
-## Recorrido de uso
+1. Instala los [requisitos de compilación](REQUISITOS.md) y clona este repositorio.
+2. Abre **INICIAR.cmd**. La primera ejecución compila el proyecto y ejecuta las pruebas. Después abre directamente el editor Qt.
+3. Selecciona **T1** para ver potencia de salida, pérdidas y corrientes secundarias. Prueba un tap de +2,5 % y revisa el cambio en **Barras**. Usa Ctrl+Z para restaurar el caso anterior.
+4. Selecciona la línea L3 y elige **Derivar en línea**. Al dividirla conservas la longitud y la impedancia total. Añade una carga a la barra intermedia.
+5. Guarda el estudio como JSON para conservar el circuito y las posiciones. **Exportar** ofrece PDF del unifilar, CSV de ramas o resultados JSON. En redes grandes el PDF usa una sola hoja y puede requerir ampliación.
 
-1. Elige un caso del selector superior y pulsa **Cargar caso**.
-2. **+ Carga** abre un formulario: nombre, barra y conexión **Y, Δ o fase–neutro**. Para una carga balanceada basta una fila. Marca **Desbalance** para editar cada rama y su multiplicador de admitancia; un factor 0 abre esa rama. También se conserva la conexión fase–fase.
-3. **+ Falla** permite elegir barra, fase(s), tipo LG/LL/LLG/3LG y Zf. Marca **Franca** para imponer Zf=0 exactamente. **Fuente / tierra** configura las impedancias de fuente y el retorno por tierra.
-4. **Tramos de línea** edita cada fase y neutro; permite agregar o quitar el tramo final, hasta cinco.
-5. **+ Banco** conecta capacitores Y/Δ. **Proponer compensación de FP** calcula la capacidad y vuelve a resolver: muestra el FP alcanzado antes de instalar.
-6. Los controles de demanda y capacidad actualizan el cálculo completo. **Guardar antes** conserva una comparación; **Comparar sin bancos** resuelve una referencia con los bancos desconectados.
-7. Selecciona una barra, tramo, fase y referencia para estudiar el gráfico. La rueda amplía con escala uniforme alrededor del cursor. La vista completa queda fija; sólo al ampliar se permite arrastrar, con topes que impiden desplazar el dibujo más allá de su contenido. No se puede alejar por debajo de la vista ajustada. **Ajustar vista** restablece el encuadre. **Animar giro** sólo rota la representación fasorial; **Tres fases** muestra las tres cadenas de tensión en la vista de caídas.
-8. **Guardar** exporta la red efectiva a JSON. **Abrir** admite configuraciones de la versión Python y de esta versión. **Exportar SVG** guarda también un CSV de ramas, un JSON de resultados y la red reproducible.
+**LABORATORIO.cmd** conserva la interfaz clásica con los gráficos fasoriales, compensación y comparaciones de los casos lineales originales. Los estudios nuevos de formato 3 se abren en el editor Qt.
 
-## Qué ecuación muestra cada gráfico
+## Edición
 
-- **Caídas:** los voltajes de barra parten del origen, y las caídas conectan sus puntas. Se comprueba `Vorigen = Vdestino + ΔV`; en fase–neutro local, `ΔV = Zfase·Ifase − Zn·In`.
-- **Fase / línea:** la flecha de la punta de Vb a la de Va representa `Vab=Va−Vb`. Se distingue de su copia trasladada al origen. Las relaciones √3 y ±30° se interpretan en el caso balanceado.
-- **Corrientes:** corrientes de conductores y ramas reales Y/Δ; las tensiones de referencia usan una escala independiente declarada.
-- **Potencias:** suma punta–cola de cargas, bancos, conductores, fallas y retorno de tierra. La contribución capacitiva apunta hacia Q negativa. Se distingue el origen de la red de la fuente interna detrás de Zs.
-- **Perfil:** interpola fasores complejos dentro de cada tramo antes de calcular magnitudes. Permite referencia n₀, neutro local o fase–fase.
-- **Circuito:** usa los mismos nodos y ramas del motor, incluidos puntos estrella flotantes y conexiones de falla. Los puertos con igual identificador son el mismo nodo.
+- Para empezar desde cero, usa **Nueva** y edita B0. La frecuencia inicial es 50 Hz. Las sugerencias de tensión son editables y no representan una verificación normativa.
+- Arrastra una línea o un transformador desde la lista hasta una barra, o pulsa **Añadir por barra** e ingresa el número de origen. Cada enlace crea una barra de destino nueva. Un alimentador independiente nace como otra salida de la misma barra.
+- Un clic selecciona. Un doble clic abre los parámetros. Arrastrar el cuerpo mueve el símbolo. Arrastrar el pequeño terminal circular a otra barra reasigna la alimentación y recalcula. El editor rechaza ciclos, huérfanos y líneas entre tensiones distintas.
+- Usa la rueda para acercar y alejar, arrastra el fondo para desplazarte y pulsa **Ordenar** para recuperar la distribución automática. **Ajustar** conserva las posiciones. Los cambios pueden deshacerse o rehacerse.
+- Desconecta o duplica consumos, bancos y fallas desde el inspector. Para quitar un alimentador, reasigna primero los equipos que dependen de él.
+- La vista de operación muestra tensión AB y corriente de fase A en las líneas. La capa de flujo usa potencia de envío. El inspector presenta las demás fases. La tabla de barras muestra valores reales y por unidad respecto de cada tensión nominal local.
+- Para cambiar de forma simultánea varios niveles de tensión, usa **Red JSON** y actualiza las barras del mismo nivel y las tensiones nominales de los equipos que corresponda. La tensión de placa de una carga existente se conserva al reconectarla.
 
-Todos los fasores son RMS y se usa `S=U·conj(I)`. P/Q nominales o VA/FP definen **impedancias constantes equivalentes**, no cargas de potencia constante. Los valores nominales de las cargas se ingresan **por rama**. Los ejemplos son didácticos.
+## Modelos
 
-## Entender y modificar el proyecto
-
-Empieza por [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md), luego [docs/CALCULOS.md](docs/CALCULOS.md). El recorrido del código es:
-
-```text
-JSON → validateNetwork → buildTopology → solveTopology → solveNetwork → makeScene
-       model.cpp         topology.cpp    solver.cpp      results.cpp     visual/
-```
-
-| Módulo | Responsabilidad |
+| Código | Significado |
 |---|---|
-| `include/radial/core.hpp` | Contratos de nodos, ramas y resultados |
-| `src/core/model.cpp` | Validación, unidades y convenciones |
-| `src/core/topology.cpp` | Conversión de dispositivos a ramas eléctricas |
-| `src/core/solver.cpp` | Matriz nodal modificada compleja y LU con pivoteo |
-| `src/core/results.cpp` | Corrientes, potencias y comprobaciones físicas |
-| `src/core/compensation.cpp` | Banco sugerido y resolución posterior |
-| `src/core/editing.cpp` | Creación de dispositivos y factores de demanda |
-| `src/core/io.cpp`, `scenarios.cpp` | JSON, CSV y casos reproducibles |
-| `src/visual/` | Escenas vectoriales compartidas por la ventana y el SVG |
-| `src/app/` | Ventana, controles y formularios; no arma ecuaciones nodales |
+| Z | Impedancia compleja por rama en Ω |
+| PQ | P y Q nominales convertidas en Z, conservadas por compatibilidad |
+| CP | Potencia compleja constante |
+| I | Corriente de magnitud constante con factor de potencia fijo |
+| ZIP | Pesos separados para P y Q en orden Z, I, P. Cada terna suma 1 |
 
-También se incluyen [docs/GRAFICOS.md](docs/GRAFICOS.md), [docs/EXPERIMENTOS.md](docs/EXPERIMENTOS.md) y [docs/VALIDACION.md](docs/VALIDACION.md).
+En Y, Δ, fase-neutro o fase-fase puedes introducir valores por rama. El ingreso de potencia total equilibrada divide P y Q entre tres y fija los factores de rama en uno. La interfaz usa kW y kvar para las cargas. El JSON guarda W y var por rama. Las potencias usan fasores RMS y la convención de consumo positivo.
 
-## Compilar y probar en Windows
+Los transformadores de dos devanados admiten **Dyn11, Dyn1 y YNyn0**. Los parámetros se obtienen de los ensayos a condiciones nominales, con uk e I₀ porcentuales y pérdidas trifásicas en W. El tap manual modifica la relación del primario. Para un equipo ideal fija uk, Pcc, P₀ e I₀ en cero. El neutro secundario retorna a la referencia común mediante una resistencia configurable. El modelo y sus límites están en [Motor de red](docs/RED.md).
 
-Requisitos completos: [REQUISITOS.md](REQUISITOS.md). Con MSYS2 UCRT64 instalado en la ubicación predeterminada, abre **COMPILAR.cmd**. Detecta el compilador, configura CMake, compila y ejecuta CTest.
+## Cálculo reproducible
 
-Desde PowerShell en esta carpeta:
+En PowerShell desde la carpeta del repositorio, con UCRT64 disponible:
 
 ```powershell
 $env:PATH = 'C:\msys64\ucrt64\bin;' + $env:PATH
-cmake --preset mingw
-cmake --build --preset mingw --parallel 4
+.\bin\radial_cli.exe --solve scenarios\subestacion.json --output estudio.json
+.\bin\radial_cli.exe --solve scenarios\subestacion.json --export-all artifacts\estudio
 ctest --preset mingw
 ```
 
-Hay un preset `vs2022` para Visual Studio 2022 x64 con las herramientas de C++ instaladas. La compilación entregada se verificó con MinGW; no se afirma que el preset MSVC haya sido ejecutado en este equipo.
+Los siete grupos de CTest incluyen compatibilidad con los ejemplos históricos, topología, transformadores, consumos, una red sintética de 1.000 barras y acciones del editor fuera de pantalla. **PRUEBAS.cmd** incluye además la comprobación nativa de la ventana clásica. La prueba de tamaño valida un caso concreto del motor. La fluidez de la interfaz depende de la red y del equipo.
 
-La comprobación de los controles nativos se puede repetir con:
+## Alcance
 
-```powershell
-.\bin\app\LaboratorioTrifasico.exe --ui-check
-```
+Simulación sinusoidal estacionaria para estudio. Se utiliza una fuente y topología radial. Quedan fuera el flujo mallado, generación múltiple, saturación, transitorios, actuación de protecciones y verificación normativa. Los datos de ejemplo son ilustrativos.
 
-## Reproducir sin abrir la ventana
+La documentación anterior de [cálculos](docs/CALCULOS.md), [gráficos](docs/GRAFICOS.md) y [experimentos](docs/EXPERIMENTOS.md) corresponde al laboratorio clásico. Para el editor actual consulta [RED.md](docs/RED.md).
 
-```powershell
-.\bin\radial_cli.exe --list
-.\bin\radial_cli.exe --scenario 9 --output resultado.json --export-all figuras
-.\bin\radial_cli.exe --solve scenarios\01_estrella_balanceada.json --output resultado.json
-```
-
-Los índices de casos comienzan en 1. La exportación genera siete SVG y los resultados numéricos correspondientes. También se pueden guardar capturas de la ventana para inspección:
-
-```powershell
-.\bin\app\LaboratorioTrifasico.exe --scenario 9 --view drop --snapshot captura.bmp
-```
-
-## Alcance del modelo de fallas
-
-Se trata de un circuito lineal sinusoidal posterior a conectar la falla, con impedancias de fase independientes, fuente Thevenin y un retorno por tierra concentrado explícito. Una falla franca impone una conexión ideal, sin sustituirla por una resistencia pequeña. Si se cortocircuita directamente una fuente ideal sin impedancia limitante, se informa una configuración incompatible.
-
-La corriente obtenida depende de las impedancias declaradas. Este modelo no incluye acoplamiento mutuo, redes de secuencia obtenidas de instalaciones reales, transitorios/subtransitorios de máquinas, arcos ni actuación de protecciones. Desbalancear una carga y conectar una falla son operaciones físicas distintas, con representaciones distintas en la topología.
-
-La red inicial sigue siendo una cadena radial de hasta cinco tramos. No incorpora todavía transformadores, ramificaciones, modelos π/distribuidos ni cargas de potencia constante. Los módulos permiten ampliar estos modelos sin introducir fórmulas eléctricas en la interfaz.
