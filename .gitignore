@@ -1,0 +1,10 @@
+build/
+bin/
+artifacts/
+.vs/
+.vscode/ipch/
+
+*.exe
+*.o
+dist/
+
