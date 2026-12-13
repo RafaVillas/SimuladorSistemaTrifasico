@@ -4,6 +4,24 @@ Editor unifilar y motor de cálculo por fase en C++20 para redes de distribució
 
 ![Editor con la subestación seleccionada](docs/unifilar.png)
 
+## Versión 3.1 · edición y análisis de líneas
+
+- **Conexiones (Ctrl+F)** abre una tabla con filtro por tipo. Busca varias palabras en cualquier orden, con o sin tilde. En el ejemplo, escribe `linea oficinas` para localizar L3 a través de la carga conectada a B30. Un doble clic centra la selección. Los formularios de conexión admiten un número de barra, un identificador como B10 o la selección por nombre y tensión.
+- **Edición guiada** reserva un espacio por alimentador y una franja por nivel del árbol. El cuerpo del símbolo se desplaza dentro de sus límites. El terminal circular reasigna la conexión. Al arrastrarlo, la guía verde indica un destino admisible y la roja indica el motivo del rechazo en la barra de estado. Esc cancela. El cálculo posterior conserva la última red válida si no converge. Al abrir un archivo con posiciones superpuestas se corrige la presentación en memoria. Para conservarla, guarda el estudio.
+- **Flujo P y Q** muestra el envío por línea y la salida secundaria de cada transformador. La flecha indica el sentido de la potencia activa. Selecciona una línea para identificar sus extremos.
+- **Flujos (Ctrl+L)** o **Flujos y fasores** abre el análisis de líneas. Elige la línea, el total o un conductor y alterna entre potencia compleja, fasores de envío y fasores de recepción. La tabla inferior siempre muestra los totales por línea. Pulsa un encabezado para ordenar y una fila para cambiar de línea.
+- **Demanda de prueba** cambia temporalmente el multiplicador de las cargas del caso entre 0 y 250 %. El 100 % recupera el punto original. Los bancos conservan su configuración. La exportación CSV de esta ventana usa la demanda de prueba. Cerrar el análisis conserva la red original.
+
+![Flujo de potencia de L3](docs/flujos.png)
+
+### Lectura de los diagramas
+
+El plano P–Q representa potencia compleja. Los fasores RMS de tensión y corriente aparecen en vistas separadas. Para cada conductor se conserva la dirección de corriente desde la barra de origen hasta la de destino. Se utiliza el neutro de la fuente como referencia común, incluso si se desplaza un neutro local. Por ello la contribución de un conductor aislado no equivale necesariamente a la potencia de una carga fase-neutro. El total incluye el neutro si está presente.
+
+`S_env = Σ V_origen · conj(I)`, `S_rec = Σ V_destino · conj(I)` y `ΔS = Σ Z · |I|²`. El motor verifica el cierre complejo en cada línea. El gráfico de ΔS tiene escala propia en W y var. ΔP es la pérdida activa y ΔQ representa el intercambio reactivo de la impedancia serie. El FP mostrado es |P|/|S| de la potencia compleja seleccionada. Un guion indica que el ángulo o FP no está definido.
+
+Los resultados JSON incluyen `line_flows` con `sending`, `receiving` y `loss` en VA por línea y conductor. El análisis utiliza el solucionador radial por fase con cargas Z, I, CP y ZIP. Se mantiene una sola fuente.
+
 ## Inicio rápido
 
 1. Instala los [requisitos de compilación](REQUISITOS.md) y clona este repositorio.
