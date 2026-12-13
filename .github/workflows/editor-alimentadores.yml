@@ -22,9 +22,47 @@ jobs:
             QT_QPA_PLATFORM=offscreen gdb --batch -ex run -ex 'bt 20' --args bin/SimuladorTrifasico --check
             exit 1
           }
+      - name: Revisar la distribución del ejemplo
+        if: always()
+        run: |
+          for caso in red alimentadores; do
+            if test -f "build/$caso.png"; then
+              base64 -w 2000 "build/$caso.png" | sed "s/^/VISTA_${caso}_/"
+              break
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: diagramas
           path: build/*.png
           retention-days: 3
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 22
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-suitesparse
+      - name: Compilar y probar la aplicación de escritorio
+        run: |
+          cmake --preset mingw -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG"
+          cmake --build --preset mingw --parallel 3
+          ctest --preset mingw --output-on-failure
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas-windows
+          path: build/mingw/*.png
+          retention-days: 5

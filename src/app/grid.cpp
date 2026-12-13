@@ -846,14 +846,16 @@ struct Window : QMainWindow {
         QStringList visit{origin},visible;
         QMap<S,int> depth;
         QMap<int,int> rows;
-        for(int i=0;i<visit.size();++i){
-            S k=visit[i],owner=map->membership.value(k);
+        while(!visit.empty()){
+            S k=visit.takeLast(),owner=map->membership.value(k);
             for(auto& d:devices.value(k))map->membership[d]=owner;
             if(!map->hidden.contains(owner)){
                 visible<<k;
                 rows[depth[k]]=std::max(rows.value(depth[k]),int((devices.value(k).size()+1)/2));
             }
-            for(auto link:exits.value(k)){
+            const auto outgoing=exits.value(k);
+            for(auto edgeIt=outgoing.crbegin();edgeIt!=outgoing.crend();++edgeIt){
+                auto link=*edgeIt;
                 S child=target(link);
                 map->membership[link]=map->membership[child]=k==joint?link:owner;
                 depth[child]=depth[k]+1;visit<<child;
@@ -2032,7 +2034,9 @@ int main(int argc, char **argv) {
             auto& scene=w.map->sceneData;
             for(auto* node:w.map->nodes){
                 for(auto other:scene.items(node->sceneBoundingRect(),Qt::IntersectsItemBoundingRect)){
-                    if(auto mark=dynamic_cast<feeder::Mark*>(other);mark&&mark!=node&&mark->sceneBoundingRect().intersects(node->sceneBoundingRect()))return 19;
+                    if(auto mark=dynamic_cast<feeder::Mark*>(other);mark&&mark!=node&&mark->sceneBoundingRect().intersects(node->sceneBoundingRect())){
+                        qCritical() << "Colisión" << node->key << node->pos() << mark->key << mark->pos();return 19;
+                    }
                 }
             }
             auto first=w.map->roots.front();
