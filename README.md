@@ -1,14 +1,47 @@
 # Simulador de sistemas trifásicos
 
-Editor unifilar y motor de cálculo por fase en C++20 para redes de distribución radiales. Funciona localmente en Windows. El ejemplo de inicio incluye una subestación de 12 kV a 400 V, dos alimentadores, una carga de potencia constante, otra ZIP desbalanceada y un banco de condensadores.
+Editor unifilar y motor de cálculo por fase en C++20 para redes radiales. Funciona localmente en Windows. El ejemplo de inicio es un parque industrial sintético con cinco alimentadores, 26 barras, 20 líneas, cinco transformadores de 12 kV a 400 V, quince consumos y dos bancos. El caso anterior sigue en **Casos → Subestación MT / BT**.
+
+![Esquema de cinco alimentadores con los parámetros de la línea Norte](docs/alimentadores.png)
+
+## Versión 3.2 · vista de alimentadores
+
+1. Abre **Alimentadores** para recorrer la red en un esquema ortogonal. El color identifica cada salida de la primera barra que separa dos o más enlaces. Si la red es una cadena, se usa la salida de B0. Haz clic en un nombre de color para aislarlo o vuelve a pulsarlo para recuperar la red completa. El menú de alimentadores permite combinar salidas.
+2. Cambia la capa de resultados y selecciona barras, dispositivos o líneas. La vista de operación muestra tensión AB por unidad en las barras, corriente de fase A en líneas y potencia activa de las cargas. El inspector ofrece el detalle. La rueda acerca y aleja, el fondo permite desplazarse y el mapa pequeño permite saltar a otra zona.
+3. Arrastra un equipo desde la izquierda a una barra o utiliza **Añadir por barra**. El menú contextual ofrece las acciones del elemento seleccionado. En **Editor unifilar** puedes mover los símbolos o arrastrar terminales para modificar las conexiones. Ambas vistas comparten selección, historial y solución.
+4. Los filtros solo modifican el esquema visible. El PDF representa la vista activa. Las métricas, el análisis y las tablas de resultados conservan el alcance de la red completa. El esquema muestra conectividad lógica, sin coordenadas geográficas.
+
+![Filtro de dos salidas con la capa de flujo activo](docs/salidas.png)
+
+### Atajos
+
+Con el foco en el diagrama, pulsa **F1** para ver la ayuda.
+
+| Tecla | Acción |
+|---|---|
+| Supr | Quitar un dispositivo o un enlace terminal vacío junto con su barra. B0 y las ramas con equipos dependientes se conservan. |
+| Ctrl+D | Duplicar el equipo en su origen. Copiar un enlace crea una nueva barra sin copiar el subárbol. |
+| Ctrl+C y Ctrl+V | Copiar los parámetros y pegarlos en la barra seleccionada. Si eliges una línea, su extremo de llegada es la barra activa. |
+| R y Alt+1 … Alt+5 | Repetir la última configuración o una de las cinco recientes. |
+| L, T, C, B, A | Insertar línea, transformador, carga, banco o falla. |
+| F2 o Intro | Abrir las propiedades. |
+| Espacio | Conectar o desconectar una carga, banco o falla. |
+| F, Ctrl+0 | Centrar la selección o ajustar la vista. |
+| Ctrl+Z, Ctrl+Y | Deshacer o rehacer. |
+
+**Recientes** registra configuraciones al insertar, editar, copiar o duplicar. Se guardan localmente, sin publicar los datos del usuario. Un clic las inserta en la barra activa y también se pueden arrastrar a otra barra. Solo se repiten en el mismo nivel nominal de origen. El nuevo equipo tiene identificador propio. Si el cálculo falla, la red conserva su estado anterior.
+
+Para actualizar una instalación existente, cierra el simulador y ejecuta `ACTUALIZAR.cmd` desde la raíz del proyecto una vez disponible en tu copia. En la primera actualización desde 3.1, ejecuta `git pull --ff-only` seguido de `.\COMPILAR.cmd` y `.\INICIAR.cmd`.
+
+### Laboratorio de dos alimentadores
 
 ![Editor con la subestación seleccionada](docs/unifilar.png)
 
 ## Versión 3.1 · edición y análisis de líneas
 
-- **Conexiones (Ctrl+F)** abre una tabla con filtro por tipo. Busca varias palabras en cualquier orden, con o sin tilde. En el ejemplo, escribe `linea oficinas` para localizar L3 a través de la carga conectada a B30. Un doble clic centra la selección. Los formularios de conexión admiten un número de barra, un identificador como B10 o la selección por nombre y tensión.
+- **Conexiones (Ctrl+F)** abre una tabla con filtro por tipo. Busca varias palabras en cualquier orden, con o sin tilde. En **Casos → Subestación MT / BT**, escribe `linea oficinas` para localizar L3 a través de la carga conectada a B30. Un doble clic centra la selección. Los formularios de conexión admiten un número de barra, un identificador como B10 o la selección por nombre y tensión.
 - **Edición guiada** reserva un espacio por alimentador y una franja por nivel del árbol. El cuerpo del símbolo se desplaza dentro de sus límites. El terminal circular reasigna la conexión. Al arrastrarlo, la guía verde indica un destino admisible y la roja indica el motivo del rechazo en la barra de estado. Esc cancela. El cálculo posterior conserva la última red válida si no converge. Al abrir un archivo con posiciones superpuestas se corrige la presentación en memoria. Para conservarla, guarda el estudio.
-- **Flujo P y Q** muestra el envío por línea y la salida secundaria de cada transformador. La flecha indica el sentido de la potencia activa. Selecciona una línea para identificar sus extremos.
+- **Flujo P y Q** muestra el envío por línea y la salida secundaria de cada transformador. En Alimentadores, las etiquetas compactas muestran kW y el inspector de línea detalla P y Q. La flecha indica el sentido de la potencia activa. Selecciona una línea para identificar sus extremos.
 - **Flujos (Ctrl+L)** o **Flujos y fasores** abre el análisis de líneas. Elige la línea, el total o un conductor y alterna entre potencia compleja, fasores de envío y fasores de recepción. La tabla inferior siempre muestra los totales por línea. Pulsa un encabezado para ordenar y una fila para cambiar de línea.
 - **Demanda de prueba** cambia temporalmente el multiplicador de las cargas del caso entre 0 y 250 %. El 100 % recupera el punto original. Los bancos conservan su configuración. La exportación CSV de esta ventana usa la demanda de prueba. Cerrar el análisis conserva la red original.
 
@@ -26,7 +59,7 @@ Los resultados JSON incluyen `line_flows` con `sending`, `receiving` y `loss` en
 
 1. Instala los [requisitos de compilación](REQUISITOS.md) y clona este repositorio.
 2. Abre **INICIAR.cmd**. La primera ejecución compila el proyecto y ejecuta las pruebas. Después abre directamente el editor Qt.
-3. Selecciona **T1** para ver potencia de salida, pérdidas y corrientes secundarias. Prueba un tap de +2,5 % y revisa el cambio en **Barras**. Usa Ctrl+Z para restaurar el caso anterior.
+3. Abre **Casos → Subestación MT / BT**. Selecciona **T1** para ver potencia de salida, pérdidas y corrientes secundarias. Prueba un tap de +2,5 % y revisa el cambio en **Barras**. Usa Ctrl+Z para deshacer la modificación del tap.
 4. Selecciona la línea L3 y elige **Derivar en línea**. Al dividirla conservas la longitud y la impedancia total. Añade una carga a la barra intermedia.
 5. Guarda el estudio como JSON para conservar el circuito y las posiciones. **Exportar** ofrece PDF del unifilar, CSV de ramas o resultados JSON. En redes grandes el PDF usa una sola hoja y puede requerir ampliación.
 
@@ -67,7 +100,7 @@ $env:PATH = 'C:\msys64\ucrt64\bin;' + $env:PATH
 ctest --preset mingw
 ```
 
-Los siete grupos de CTest incluyen compatibilidad con los ejemplos históricos, topología, transformadores, consumos, una red sintética de 1.000 barras y acciones del editor fuera de pantalla. **PRUEBAS.cmd** incluye además la comprobación nativa de la ventana clásica. La prueba de tamaño valida un caso concreto del motor. La fluidez de la interfaz depende de la red y del equipo.
+Los siete grupos de CTest incluyen compatibilidad con los ejemplos históricos, topología, transformadores, consumos, una red sintética de 1.000 barras y acciones del editor fuera de pantalla. **PRUEBAS.cmd** incluye además la comprobación nativa de la ventana clásica. El editor se comprueba con una red binaria de 1.000 barras a 12 kV y una carga monofásica en la última barra. Se verifica que las dos vistas contienen 2.000 elementos, se oculta el alimentador de esa carga y se localiza de nuevo. El refinamiento numérico calcula los residuos a partir de las corrientes de rama y conserva los controles de balance. La fluidez de la interfaz depende de la red y del equipo.
 
 ## Alcance
 

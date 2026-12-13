@@ -142,10 +142,32 @@ NodalResult solveTopology(const Topology &t) {
                 base = std::max(base, row);
             }
             out.matrixRelative = err / base;
-            return e;
         };
         answer = solve(rhs);
-        auto dx = solve(residual());
+        // Refinar mediante las corrientes de rama. Restar las tensiones antes de aplicar
+        // la admitancia evita la cancelación de términos grandes en redes con poca carga.
+        Vector correction(count);
+        auto voltage = [&](const std::string &node) {
+            auto i = index.find(node);
+            return i == index.end() ? t.knownVoltages.at(node) : answer[i->second];
+        };
+        for (const auto &b : t.branches) {
+            const Complex drop = voltage(b.u) - voltage(b.v);
+            Complex current;
+            if (b.z != Complex{}) {
+                current = drop / b.z;
+            } else {
+                const auto [key, coef] = links.contains(b.id) ? links.at(b.id) : std::pair{b.id, 1.};
+                const auto k = idealIndex.at(key);
+                current = coef * answer[k];
+                correction[k] -= coef * drop;
+            }
+            if (auto i = index.find(b.u); i != index.end())
+                correction[i->second] -= current;
+            if (auto i = index.find(b.v); i != index.end())
+                correction[i->second] += current;
+        }
+        auto dx = solve(std::move(correction));
         for (int i = 0; i < count; i++) {
             answer[i] += dx[i];
             if (!finite(answer[i]))

@@ -681,7 +681,7 @@ struct Window : QMainWindow {
     Canvas *canvas = new Canvas;
     Palette *palette = new Palette;
     QPushButton *analyze = nullptr;
-    QPushButton *toggle = nullptr, *duplicate = nullptr, *derive = nullptr;
+    QPushButton *toggle = nullptr, *duplicate = nullptr, *derive = nullptr, *removeButton = nullptr;
     QComboBox *search = new QComboBox;
     QLabel *metrics = new QLabel, *title = new QLabel, *details = new QLabel, *summary = new QLabel;
     QMap<S, Symbol *> items;
@@ -693,277 +693,428 @@ struct Window : QMainWindow {
     S selected = "transformers/T1", path;
     bool dirty = false;
     int layer = 0;
-    feeder::View* map=new feeder::View;
-    feeder::Overview* mini=new feeder::Overview(map);
-    QStackedWidget* stack=new QStackedWidget;
-    QComboBox* viewMode=new QComboBox;
-    QToolButton* filters=new QToolButton;
-    QMenu* menu=new QMenu(filters);
-    QLabel *mapScale=new QLabel;
-    QWidget* legend=new QWidget;
-    QHBoxLayout* legendRow=new QHBoxLayout(legend);
-    Palette* recent=new Palette;
+    feeder::View *map = new feeder::View;
+    feeder::Overview *mini = new feeder::Overview(map);
+    QStackedWidget *stack = new QStackedWidget;
+    QComboBox *viewMode = new QComboBox;
+    QToolButton *filters = new QToolButton;
+    QMenu *menu = new QMenu(filters);
+    QLabel *mapScale = new QLabel;
+    QWidget *legend = new QWidget;
+    QHBoxLayout *legendRow = new QHBoxLayout(legend);
+    Palette *recent = new Palette;
     std::vector<editing::Template> historyTools;
     std::optional<editing::Template> clip;
-    QSettings preferences{QSettings::IniFormat,QSettings::UserScope,"RafaVillas","Trifasico"};
-    bool testing=QCoreApplication::arguments().contains("--check");
-    bool networkView()const{return stack->currentWidget()==map;}
-    void fitActive(){if(networkView())map->fit();else canvas->fit();}
-    editing::Template templateFor(S k){
-        auto c=k.section('/',0,0).toStdString();
-        if(!data.contains(k)||c=="buses")throw NetworkError("Selecciona una línea, un transformador o un dispositivo.");
-        auto d=*data[k];int b=d.at(edge(c)?"from_bus":"bus");
-        return {c,d,volts(n,b),edge(c)?volts(n,d.at("to_bus")):0.};
+    QSettings preferences{QSettings::IniFormat, QSettings::UserScope, "RafaVillas", "Trifasico"};
+    bool testing = QCoreApplication::arguments().contains("--check");
+    bool networkView() const { return stack->currentWidget() == map; }
+    void fitActive() {
+        if (networkView())
+            map->fit();
+        else
+            canvas->fit();
     }
-    void renderRecent(){
+    editing::Template templateFor(S k) {
+        auto c = k.section('/', 0, 0).toStdString();
+        if (!data.contains(k) || c == "buses")
+            throw NetworkError("Selecciona una línea, un transformador o un dispositivo.");
+        auto d = *data[k];
+        int b = d.at(edge(c) ? "from_bus" : "bus");
+        return {c, d, volts(n, b), edge(c) ? volts(n, d.at("to_bus")) : 0.};
+    }
+    void renderRecent() {
         recent->clear();
-        for(size_t i=0;i<historyTools.size();i++){
-            auto& r=historyTools[i];
-            auto& d=r.equipment;
-            auto name=txt(d,"name");
-            auto item=new QListWidgetItem(" "+S::number(i+1)+"   "+name,recent);
-            item->setSizeHint({140,29});item->setForeground(blue);
-            item->setData(Qt::UserRole,"recent/"+QByteArray::number(int(i)));
-            item->setToolTip(label(r.kind)+" · "+name+" · "+unit(r.primary)+"\nClic para repetir o arrastra a una barra. Alt+"+S::number(i+1));
+        for (size_t i = 0; i < historyTools.size(); i++) {
+            auto &r = historyTools[i];
+            auto &d = r.equipment;
+            auto name = txt(d, "name");
+            auto item = new QListWidgetItem(" " + S::number(i + 1) + "   " + name, recent);
+            item->setSizeHint({140, 29});
+            item->setForeground(blue);
+            item->setData(Qt::UserRole, "recent/" + QByteArray::number(int(i)));
+            item->setToolTip(label(r.kind) + " · " + name + " · " + unit(r.primary) +
+                             "\nClic para repetir o arrastra a una barra. Alt+" + S::number(i + 1));
         }
-        if(historyTools.empty()){
-            auto row=new QListWidgetItem("Añade o copia un equipo",recent);row->setFlags(Qt::NoItemFlags);
+        if (historyTools.empty()) {
+            auto row = new QListWidgetItem("Añade o copia un equipo", recent);
+            row->setFlags(Qt::NoItemFlags);
         }
-        recent->setFixedHeight(std::max(1,int(historyTools.size()))*30+5);
+        recent->setFixedHeight(std::max(1, int(historyTools.size())) * 30 + 5);
     }
-    void remember(editing::Template t){
-        auto fingerprint=[](const editing::Template& r){
-            auto spec=r.encode();
-            for(auto k:{"id","name","bus","from_bus","to_bus"})spec["equipment"].erase(k);
+    void remember(editing::Template t) {
+        auto fingerprint = [](const editing::Template &r) {
+            auto spec = r.encode();
+            for (auto k : {"id", "name", "bus", "from_bus", "to_bus"})
+                spec["equipment"].erase(k);
             return spec;
         };
-        auto f=fingerprint(t);
-        std::erase_if(historyTools,[&](auto& u){return fingerprint(u)==f;});
-        historyTools.insert(historyTools.begin(),t);
-        if(historyTools.size()>5)historyTools.resize(5);
+        auto f = fingerprint(t);
+        std::erase_if(historyTools, [&](auto &u) { return fingerprint(u) == f; });
+        historyTools.insert(historyTools.begin(), t);
+        if (historyTools.size() > 5)
+            historyTools.resize(5);
         renderRecent();
-        if(!testing){
-            Json arr=Json::array();
-            for(auto& u:historyTools)arr.push_back(u.encode());
-            preferences.setValue("recent/v1",QByteArray::fromStdString(arr.dump()));
+        if (!testing) {
+            Json arr = Json::array();
+            for (auto &u : historyTools)
+                arr.push_back(u.encode());
+            preferences.setValue("recent/v1", QByteArray::fromStdString(arr.dump()));
         }
     }
-    void returnTo(S k){
-        if(map->hidden.contains(map->membership.value(k)))applyFilter({});
+    void returnTo(S k) {
+        if (map->hidden.contains(map->membership.value(k)))
+            applyFilter({});
         choose(k);
-        if(networkView())map->ensureVisible(map->nodes[k],50,50);
-        else canvas->ensureVisible(items[k],50,50);
+        if (networkView() && map->nodes.contains(k))
+            map->ensureVisible(map->nodes.value(k), 50, 50);
+        else
+            canvas->ensureVisible(items[k], 50, 50);
     }
-    void insertTool(editing::Template t,int b){
-        Json a=n;
-        auto newKey=str(t.append(a,b,volts(n,b)));
-        load(a);remember(t);returnTo(newKey);
-        statusBar()->showMessage("Añadido "+newKey.section('/',1)+" en "+id(b)+"   ·   Ctrl+Z para deshacer",3800);
+    void insertTool(editing::Template t, int b) {
+        Json a = n;
+        auto newKey = str(t.append(a, b, volts(n, b)));
+        load(a);
+        remember(t);
+        returnTo(newKey);
+        statusBar()->showMessage(
+            "Añadido " + newKey.section('/', 1) + " en " + id(b) + "   ·   Ctrl+Z para deshacer", 3800);
     }
-    void repeat(int index,int b=-1){
-        if(index<0||index>=int(historyTools.size())){statusBar()->showMessage("Esta posición aún no tiene un equipo reciente.",3000);return;}
-        auto t=historyTools.at(index);
-        int target=b>=0?b:current();
-        insertTool(t,target);
-    }
-    void duplicateNow(){
-        auto t=templateFor(selected);
-        auto source=t.equipment.at(edge(t.kind)?"from_bus":"bus").get<int>();
-        insertTool(t,source);
-    }
-    void copyTool(){
-        clip=templateFor(selected);remember(*clip);
-        statusBar()->showMessage("Parámetros copiados. Selecciona una barra y pulsa Ctrl+V.",4500);
-    }
-    void pasteTool(){
-        if(!clip){statusBar()->showMessage("Copia primero un equipo con Ctrl+C.",3000);return;}
-        insertTool(*clip,current());
-    }
-    void dispatch(Key c,int b,QPointF pos){
-        if(c.starts_with("recent/"))attempt([&]{repeat(str(c).section('/',1).toInt(),b);});
-        else create(c,b,pos);
-    }
-    void keyPressEvent(QKeyEvent* e)override{
-        auto w=QApplication::focusWidget();
-        if(w&&(qobject_cast<QLineEdit*>(w)||qobject_cast<QComboBox*>(w)||qobject_cast<QAbstractSpinBox*>(w))){
-            QMainWindow::keyPressEvent(e);return;
+    void repeat(int index, int b = -1) {
+        if (index < 0 || index >= int(historyTools.size())) {
+            statusBar()->showMessage("Esta posición aún no tiene un equipo reciente.", 3000);
+            return;
         }
-        auto mods=e->modifiers();auto code=e->key();
-        if(mods==Qt::AltModifier&&code>=Qt::Key_1&&code<=Qt::Key_5){
-            if(!e->isAutoRepeat())attempt([&]{repeat(code-Qt::Key_1);});return;
+        auto t = historyTools.at(index);
+        int target = b >= 0 ? b : current();
+        insertTool(t, target);
+    }
+    void duplicateNow() {
+        auto t = templateFor(selected);
+        auto source = t.equipment.at(edge(t.kind) ? "from_bus" : "bus").get<int>();
+        insertTool(t, source);
+    }
+    void copyTool() {
+        clip = templateFor(selected);
+        remember(*clip);
+        statusBar()->showMessage("Parámetros copiados. Selecciona una barra y pulsa Ctrl+V.", 4500);
+    }
+    void pasteTool() {
+        if (!clip) {
+            statusBar()->showMessage("Copia primero un equipo con Ctrl+C.", 3000);
+            return;
+        }
+        insertTool(*clip, current());
+    }
+    void dispatch(Key c, int b, QPointF pos) {
+        if (c.starts_with("recent/"))
+            attempt([&] { repeat(str(c).section('/', 1).toInt(), b); });
+        else
+            create(c, b, pos);
+    }
+    void keyPressEvent(QKeyEvent *e) override {
+        auto w = QApplication::focusWidget();
+        if (w && (qobject_cast<QLineEdit *>(w) || qobject_cast<QComboBox *>(w) ||
+                  qobject_cast<QAbstractSpinBox *>(w))) {
+            QMainWindow::keyPressEvent(e);
+            return;
+        }
+        auto mods = e->modifiers();
+        auto code = e->key();
+        if (mods == Qt::AltModifier && code >= Qt::Key_1 && code <= Qt::Key_5) {
+            if (!e->isAutoRepeat())
+                attempt([&] { repeat(code - Qt::Key_1); });
+            return;
         }
         std::function<void()> fn;
-        if(mods==Qt::ControlModifier){
-            if(code==Qt::Key_D)fn=[this]{duplicateNow();};
-            if(code==Qt::Key_C)fn=[this]{copyTool();};
-            if(code==Qt::Key_V)fn=[this]{pasteTool();};
-        }else if(mods==Qt::NoModifier){
-            if(code==Qt::Key_Delete)fn=[this]{remove();};
-            if(code==Qt::Key_F2||code==Qt::Key_Return)fn=[this]{edit(selected);};
-            if(code==Qt::Key_R)fn=[this]{repeat(0);};
-            if(code==Qt::Key_F)fn=[this]{locate(selected);};
-            if(code==Qt::Key_Space)fn=[this]{if(toggle->isVisible())toggle->click();};
-            const QMap<int,Key> types={{Qt::Key_L,"segments"},{Qt::Key_T,"transformers"},{Qt::Key_C,"loads"},{Qt::Key_B,"banks"},{Qt::Key_A,"faults"}};
-            if(types.contains(code))fn=[this,c=types.value(code)]{create(c,-1);};
+        if (mods == Qt::ControlModifier) {
+            if (code == Qt::Key_D)
+                fn = [this] { duplicateNow(); };
+            if (code == Qt::Key_C)
+                fn = [this] { copyTool(); };
+            if (code == Qt::Key_V)
+                fn = [this] { pasteTool(); };
+        } else if (mods == Qt::NoModifier) {
+            if (code == Qt::Key_Delete)
+                fn = [this] { remove(); };
+            if (code == Qt::Key_F2 || code == Qt::Key_Return)
+                fn = [this] { edit(selected); };
+            if (code == Qt::Key_R)
+                fn = [this] { repeat(0); };
+            if (code == Qt::Key_F)
+                fn = [this] { locate(selected); };
+            if (code == Qt::Key_Space)
+                fn = [this] {
+                    if (toggle->isVisible())
+                        toggle->click();
+                };
+            const QMap<int, Key> types = {{Qt::Key_L, "segments"},
+                                          {Qt::Key_T, "transformers"},
+                                          {Qt::Key_C, "loads"},
+                                          {Qt::Key_B, "banks"},
+                                          {Qt::Key_A, "faults"}};
+            if (types.contains(code))
+                fn = [this, c = types.value(code)] { create(c, -1); };
         }
-        if(!fn){QMainWindow::keyPressEvent(e);return;}
-        if(!e->isAutoRepeat())attempt(fn);
+        if (!fn) {
+            QMainWindow::keyPressEvent(e);
+            return;
+        }
+        if (!e->isAutoRepeat())
+            attempt(fn);
         e->accept();
     }
-    void contextMenuFor(S k,QPoint pos){
-        choose(k);QMenu popup(this);
-        popup.addAction("Editar propiedades\tF2",[this]{edit(selected);});
-        popup.addAction("Centrar\tF",[this]{locate(selected);});
-        if(k.startsWith("segments/"))popup.addAction("Flujos y fasores",[this]{flows();});
-        if(!k.startsWith("buses/")){
-            popup.addAction("Duplicar equipo\tCtrl+D",[this]{attempt([this]{duplicateNow();});});
-            popup.addAction("Copiar equipo\tCtrl+C",[this]{attempt([this]{copyTool();});});
+    bool removable(const S &k) const {
+        if (k == "buses/B0" || !items.contains(k))
+            return false;
+        if (k.startsWith("buses/"))
+            return children.value(k).empty();
+        if (!edge(items.value(k)->kind))
+            return true;
+        const auto targets = children.value(k);
+        return targets.size() == 1 && children.value(targets.front()).empty();
+    }
+    void contextMenuFor(S k, QPoint pos) {
+        choose(k);
+        QMenu popup(this);
+        popup.addAction("Editar propiedades\tF2", [this] { edit(selected); });
+        popup.addAction("Centrar\tF", [this] { locate(selected); });
+        if (k.startsWith("segments/"))
+            popup.addAction("Flujos y fasores", [this] { flows(); });
+        if (!k.startsWith("buses/")) {
+            popup.addAction("Duplicar equipo\tCtrl+D", [this] { attempt([this] { duplicateNow(); }); });
+            popup.addAction("Copiar equipo\tCtrl+C", [this] { attempt([this] { copyTool(); }); });
         }
-        if(clip)popup.addAction("Pegar en "+id(current())+"\tCtrl+V",[this]{attempt([this]{pasteTool();});});
-        auto group=popup.addMenu("Añadir en "+id(current()));
-        for(auto& c:groups)if(c!="buses")group->addAction(label(c),[this,c]{create(c,-1);});
-        if(!historyTools.empty())popup.addAction("Repetir último\tR",[this]{attempt([this]{repeat(0);});});
-        if(toggle->isVisible())popup.addAction(toggle->text()+"\tEspacio",[this]{toggle->click();});
-        if(!k.startsWith("buses/"))popup.addAction("Eliminar\tSupr",[this]{remove();});
+        if (clip)
+            popup.addAction("Pegar en " + id(current()) + "\tCtrl+V",
+                            [this] { attempt([this] { pasteTool(); }); });
+        auto group = popup.addMenu("Añadir en " + id(current()));
+        for (auto &c : groups)
+            if (c != "buses")
+                group->addAction(label(c), [this, c] { create(c, -1); });
+        if (!historyTools.empty())
+            popup.addAction("Repetir último\tR", [this] { attempt([this] { repeat(0); }); });
+        if (toggle->isVisible())
+            popup.addAction(toggle->text() + "\tEspacio", [this] { toggle->click(); });
+        if (removable(k))
+            popup.addAction("Eliminar\tSupr", [this] { remove(); });
         popup.exec(pos);
     }
-    void makeMap(){
-        auto root=[](int b){return "buses/"+id(b);};
+    void makeMap() {
+        auto root = [](int b) { return "buses/" + id(b); };
         map->clear();
-        if(!data.contains("buses/B0"))return;
-        QMap<S,QStringList> exits,devices;
-        for(auto it=children.cbegin();it!=children.cend();++it)if(it.key().startsWith("buses/"))
-            for(auto& k:it.value())(edge(items[k]->kind)?exits:devices)[it.key()]<<k;
-        auto target=[&](const S& k){return root(data[k]->at("to_bus"));};
-        S origin=root(0),joint=origin;
-        while(exits.value(joint).size()==1)joint=target(exits[joint].first());
-        if(exits.value(joint).isEmpty())joint=origin;
-        map->roots=exits.value(joint);
-        map->hidden.intersect(QSet<S>(map->roots.begin(),map->roots.end()));
-        if(map->hidden.size()==map->roots.size())map->hidden.clear();
-        for(int i=0;i<map->roots.size();++i)map->colors[map->roots[i]]=feeder::color(i);
+        if (!data.contains("buses/B0"))
+            return;
+        QMap<S, QStringList> exits, devices;
+        for (auto it = children.cbegin(); it != children.cend(); ++it)
+            if (it.key().startsWith("buses/"))
+                for (auto &k : it.value())
+                    (edge(items[k]->kind) ? exits : devices)[it.key()] << k;
+        auto target = [&](const S &k) { return root(data[k]->at("to_bus")); };
+        S origin = root(0), joint = origin;
+        while (exits.value(joint).size() == 1)
+            joint = target(exits[joint].first());
+        if (exits.value(joint).isEmpty())
+            joint = origin;
+        map->roots = exits.value(joint);
+        map->hidden.intersect(QSet<S>(map->roots.begin(), map->roots.end()));
+        if (map->hidden.size() == map->roots.size())
+            map->hidden.clear();
+        for (int i = 0; i < map->roots.size(); ++i)
+            map->colors[map->roots[i]] = feeder::color(i);
         // Identify all downstream components, including those hidden by the filter.
-        QStringList visit{origin},visible;
-        QMap<S,int> depth;
-        QMap<int,int> rows;
-        while(!visit.empty()){
-            S k=visit.takeLast(),owner=map->membership.value(k);
-            for(auto& d:devices.value(k))map->membership[d]=owner;
-            if(!map->hidden.contains(owner)){
-                visible<<k;
-                rows[depth[k]]=std::max(rows.value(depth[k]),int((devices.value(k).size()+1)/2));
+        QStringList visit{origin}, visible;
+        QMap<S, int> depth;
+        QMap<int, int> rows;
+        while (!visit.empty()) {
+            S k = visit.takeLast(), owner = map->membership.value(k);
+            for (auto &d : devices.value(k))
+                map->membership[d] = owner;
+            if (!map->hidden.contains(owner)) {
+                visible << k;
+                rows[depth[k]] = std::max(rows.value(depth[k]), int((devices.value(k).size() + 1) / 2));
             }
-            const auto outgoing=exits.value(k);
-            for(auto edgeIt=outgoing.crbegin();edgeIt!=outgoing.crend();++edgeIt){
-                auto link=*edgeIt;
-                S child=target(link);
-                map->membership[link]=map->membership[child]=k==joint?link:owner;
-                depth[child]=depth[k]+1;visit<<child;
+            const auto outgoing = exits.value(k);
+            for (auto edgeIt = outgoing.crbegin(); edgeIt != outgoing.crend(); ++edgeIt) {
+                auto link = *edgeIt;
+                S child = target(link);
+                map->membership[link] = map->membership[child] = k == joint ? link : owner;
+                depth[child] = depth[k] + 1;
+                visit << child;
             }
         }
-        QMap<int,double> heights;
-        for(int level=1;level<=rows.size();++level)heights[level]=heights[level-1]+95+rows.value(level-1)*48;
-        QMap<S,double> x;
-        QMap<S,QStringList> show;
-        double next=0;
+        QMap<int, double> heights;
+        for (int level = 1; level <= rows.size(); ++level)
+            heights[level] = heights[level - 1] + 113 + rows.value(level - 1) * 48;
+        QMap<S, double> x;
+        QMap<S, QStringList> show;
+        double next = 0;
         // Allocate a separate interval per subtree and a horizontal corridor per depth.
-        for(auto it=visible.crbegin();it!=visible.crend();++it){
-            auto k=*it;
-            for(auto link:exits.value(k))if(!map->hidden.contains(link))show[k]<<target(link);
-            if(show.value(k).empty()){x[k]=next;next-=171.;}
-            else x[k]=(x[show[k].first()]+x[show[k].last()])/2;
+        for (auto it = visible.crbegin(); it != visible.crend(); ++it) {
+            auto k = *it;
+            for (auto link : exits.value(k))
+                if (!map->hidden.contains(link))
+                    show[k] << target(link);
+            if (show.value(k).empty()) {
+                x[k] = next;
+                next -= 171.;
+            } else
+                x[k] = (x[show[k].first()] + x[show[k].last()]) / 2;
         }
-        auto tint=[&](S k){return map->colors.value(map->membership.value(k),feeder::color(-1));};
-        auto tip=[&](S k){return items[k]->toolTip();};
-        for(auto k:visible){
-            auto& bus=*data[k];double bx=x[k],y=heights[depth[k]];
-            int b=bus["id"];auto c=tint(k);
-            double v=std::abs(ll(b));
-            S value=layer==1?unit(bus["v_ll"]):fmt(v/bus["v_ll"].get<double>(),3);
-            if(layer==2||layer==3)value=unit(v);
-            map->place(k,id(b),value,c,0,true,{bx,y},tip(k));
-            auto loads=devices.value(k);
-            double splitY=heights[depth[k]+1]-68;
-            if(!loads.empty()||!show.value(k).empty()){
-                auto bottom=show.value(k).empty()?y+23+48*((loads.size()-1)/2):splitY;
-                QPainterPath stem({bx,y});stem.lineTo(bx,bottom);map->path(k,stem,c);
+        auto tint = [&](S k) { return map->colors.value(map->membership.value(k), feeder::color(-1)); };
+        auto tip = [&](S k) { return items[k]->toolTip(); };
+        for (auto k : visible) {
+            auto &bus = *data[k];
+            double bx = x[k], y = heights[depth[k]];
+            int b = bus["id"];
+            auto c = tint(k);
+            double v = std::abs(ll(b));
+            S value = layer == 1 ? unit(bus["v_ll"]) : fmt(v / bus["v_ll"].get<double>(), 3);
+            if (layer == 2 || layer == 3)
+                value = unit(v);
+            map->place(k, id(b), value, c, 0, true, {bx, y}, tip(k));
+            auto loads = devices.value(k);
+            double splitY = heights[depth[k] + 1] - 78;
+            if (!loads.empty() || !show.value(k).empty()) {
+                auto bottom = show.value(k).empty() ? y + 23 + 48 * ((loads.size() - 1) / 2) : splitY;
+                QPainterPath stem({bx, y});
+                stem.lineTo(bx, bottom);
+                map->path(k, stem, c);
             }
-            for(int a=0;a<loads.size();++a){
-                auto dev=loads[a];auto& d=*data[dev];bool live=d.at("enabled");
-                double px=bx+((a%2)?-42:42),py=y+23+48*(a/2);
-                QPainterPath tap({bx,py});tap.lineTo(px,py);tap.lineTo(px,py+10);
-                map->path(dev,tap,live?c:QColor("#9dabb7"),live);
-                auto type=items[dev]->kind;Key key=d.at("id");
-                S note=type=="banks"?fmt(sol.bankPowers.at(key).imag()/1000,1)+" kvar":
-                   type=="loads"?fmt(sol.loadPowers.at(key).real()/1000,1)+" kW":txt(d,"kind");
-                map->place(dev,str(key),live?note:"Abierto",c,type=="banks"?4:type=="loads"?3:5,live,{px,py+14},tip(dev));
+            for (int a = 0; a < loads.size(); ++a) {
+                auto dev = loads[a];
+                auto &d = *data[dev];
+                bool live = d.at("enabled");
+                double px = bx + ((a % 2) ? -42 : 42), py = y + 23 + 48 * (a / 2);
+                QPainterPath tap({bx, py});
+                tap.lineTo(px, py);
+                tap.lineTo(px, py + 10);
+                map->path(dev, tap, live ? c : QColor("#9dabb7"), live);
+                auto type = items[dev]->kind;
+                Key key = d.at("id");
+                S note = type == "banks"   ? fmt(sol.bankPowers.at(key).imag() / 1000, 1) + " kvar"
+                         : type == "loads" ? fmt(sol.loadPowers.at(key).real() / 1000, 1) + " kW"
+                                           : txt(d, "kind");
+                map->place(dev, str(key), live ? note : "Abierto", c,
+                           type == "banks"   ? 4
+                           : type == "loads" ? 3
+                                             : 5,
+                           live, {px, py + 14}, tip(dev));
             }
-            auto kids=show.value(k);
-            if(kids.isEmpty())continue;
-            if(kids.size()>1){
-                QPainterPath cross({x[kids.first()],splitY});cross.lineTo(x[kids.last()],splitY);map->path(k,cross,c);
-                if(k==joint)map->sceneData.addRect(QRectF(x[kids.first()]-5,splitY-3,x[kids.last()]-x[kids.first()]+10,6),QPen(c,1.8),QBrush(Qt::white));
+            auto kids = show.value(k);
+            if (kids.isEmpty())
+                continue;
+            if (kids.size() > 1) {
+                QPainterPath cross({x[kids.first()], splitY});
+                cross.lineTo(x[kids.last()], splitY);
+                map->path(k, cross, c);
+                if (k == joint)
+                    map->sceneData.addRect(
+                        QRectF(x[kids.first()] - 5, splitY - 3, x[kids.last()] - x[kids.first()] + 10, 6),
+                        QPen(c, 1.8), QBrush(Qt::white));
             }
-            for(auto child:kids){
-                auto link=parents[child];auto& d=*data[link];auto col=tint(link);double px=x[child];
-                auto h=heights[depth[child]];
-                QPainterPath line({px,splitY});line.lineTo(px,h);map->path(link,line,col);
-                map->sceneData.addEllipse(px-3,splitY-3,6,6,QPen(Qt::NoPen),QBrush(col));
-                bool tx=items[link]->kind=="transformers";
-                Key code=d.at("id");
-                S note=tx?txt(d,"group"):fmt(d.at("length_km"),2)+" km";
-                if(layer==2){
-                    auto z=tx?sol.transformerOutput.at(code):sol.lineFlows.at(code).total.sending;
-                    note=fmt(z.real()/1000,1)+" kW";
-                }else if(layer==3){
-                    auto z=tx?sol.transformerLosses.at(code):sol.segmentPowers.at(code);
-                    note=fmt(z.real(),0)+" W";
-                }else if(!layer&&!tx)note=fmt(std::abs(sol.branchCurrents.at("line:"+code+":a")),1)+" A";
-                map->place(link,str(code),note,col,tx?2:1,true,{px,h-34},tip(link));
+            for (auto child : kids) {
+                auto link = parents[child];
+                auto &d = *data[link];
+                auto col = tint(link);
+                double px = x[child];
+                auto h = heights[depth[child]];
+                QPainterPath line({px, splitY});
+                line.lineTo(px, h);
+                map->path(link, line, col);
+                map->sceneData.addEllipse(px - 3, splitY - 3, 6, 6, QPen(Qt::NoPen), QBrush(col));
+                bool tx = items[link]->kind == "transformers";
+                Key code = d.at("id");
+                S note = tx ? txt(d, "group") : fmt(d.at("length_km"), 2) + " km";
+                if (layer == 2) {
+                    auto z = tx ? sol.transformerOutput.at(code) : sol.lineFlows.at(code).total.sending;
+                    note = fmt(z.real() / 1000, 1) + " kW";
+                    if (std::abs(z.real()) > 1e-7) {
+                        int sign = z.real() > 0 ? 1 : -1;
+                        double center = h - 19;
+                        map->sceneData.addPolygon(QPolygonF{{px - 5, center - sign * 4},
+                                                            {px + 5, center - sign * 4},
+                                                            {px, center + sign * 4}},
+                                                  Qt::NoPen, QBrush(col));
+                    }
+                } else if (layer == 3) {
+                    auto z = tx ? sol.transformerLosses.at(code) : sol.segmentPowers.at(code);
+                    note = fmt(z.real(), 0) + " W";
+                } else if (!layer && !tx)
+                    note = fmt(std::abs(sol.branchCurrents.at("line:" + code + ":a")), 1) + " A";
+                map->place(link, str(code), note, col, tx ? 2 : 1, true, {px, h - 39}, tip(link));
             }
         }
-        map->sceneData.setSceneRect(map->sceneData.itemsBoundingRect().adjusted(-380,-380,380,380));
+        map->sceneData.setSceneRect(map->sceneData.itemsBoundingRect().adjusted(-380, -380, 380, 380));
         map->highlight(selected);
         mini->reset();
         fillLegend();
     }
-    void fillLegend(){
-        while(auto item=legendRow->takeAt(0)){if(auto w=item->widget()){w->hide();w->deleteLater();}delete item;}
+    void fillLegend() {
+        while (auto item = legendRow->takeAt(0)) {
+            if (auto w = item->widget()) {
+                w->hide();
+                w->deleteLater();
+            }
+            delete item;
+        }
         menu->clear();
-        auto all=menu->addAction("Mostrar toda la red");
-        connect(all,&QAction::triggered,this,[this]{applyFilter({});});
-        if(!map->roots.isEmpty())menu->addSeparator();
-        int num=0;
-        for(auto k:map->roots){
-            auto text=txt(*data[k],"name");
-            if(text==txt(*data[k],"id")) text=txt(*data["buses/"+id(data[k]->at("to_bus"))],"name");
-            auto col=map->colors.value(k);
-            QPixmap pix(12,12);pix.fill(col);
-            auto a=menu->addAction(QIcon(pix),txt(*data[k],"id")+"   "+text);
-            a->setCheckable(true);a->setChecked(!map->hidden.contains(k));
-            connect(a,&QAction::triggered,this,[this,k](bool on){
-                auto hide=map->hidden;if(on)hide.remove(k);else hide.insert(k);
-                if(hide.size()==map->roots.size())hide.clear();
-                QTimer::singleShot(0,this,[this,hide]{applyFilter(hide);});
+        auto all = menu->addAction("Mostrar toda la red");
+        connect(all, &QAction::triggered, this,
+                [this] { QTimer::singleShot(0, this, [this] { applyFilter({}); }); });
+        if (!map->roots.isEmpty())
+            menu->addSeparator();
+        int num = 0;
+        for (auto k : map->roots) {
+            auto text = txt(*data[k], "name");
+            if (text == txt(*data[k], "id"))
+                text = txt(*data["buses/" + id(data[k]->at("to_bus"))], "name");
+            auto col = map->colors.value(k);
+            QPixmap pix(12, 12);
+            pix.fill(col);
+            auto a = menu->addAction(QIcon(pix), txt(*data[k], "id") + "   " + text);
+            a->setCheckable(true);
+            a->setChecked(!map->hidden.contains(k));
+            connect(a, &QAction::triggered, this, [this, k](bool on) {
+                auto hide = map->hidden;
+                if (on)
+                    hide.remove(k);
+                else
+                    hide.insert(k);
+                if (hide.size() == map->roots.size())
+                    hide.clear();
+                QTimer::singleShot(0, this, [this, hide] { applyFilter(hide); });
             });
-            if(map->hidden.contains(k)||++num>6)continue;
-            auto chip=new QPushButton(QFontMetrics(font()).elidedText(text,Qt::ElideRight,94));
-            chip->setToolTip("Aislar "+text+" · Doble selección para volver a la red completa");
-            chip->setStyleSheet("QPushButton{border:none;border-bottom:3px solid "+col.name()+";color:"+col.name()+";font-size:12px;font-weight:600;padding:5px 8px;} QPushButton:hover{background:#eef3fa;}");
+            if (map->hidden.contains(k) || ++num > 6)
+                continue;
+            auto chip = new QPushButton(QFontMetrics(font()).elidedText(text, Qt::ElideRight, 94));
+            chip->setToolTip("Aislar " + text + " · Vuelve a pulsar para mostrar la red completa");
+            chip->setStyleSheet(
+                "QPushButton{border:none;border-radius:0;border-bottom:3px solid " + col.name() +
+                ";color:" + col.name() +
+                ";font-size:12px;font-weight:600;padding:5px 8px;} QPushButton:hover{background:#eef3fa;}");
             legendRow->addWidget(chip);
-            connect(chip,&QPushButton::clicked,this,[this,k]{
+            connect(chip, &QPushButton::clicked, this, [this, k] {
                 QSet<S> hide;
-                if(map->roots.size()-map->hidden.size()>1){for(auto r:map->roots)if(k!=r)hide.insert(r);}
+                if (map->roots.size() - map->hidden.size() > 1) {
+                    for (auto r : map->roots)
+                        if (k != r)
+                            hide.insert(r);
+                }
                 applyFilter(hide);
             });
         }
-        if(num>6)legendRow->addWidget(new QLabel(" +"+S::number(num-6)));
+        if (num > 6)
+            legendRow->addWidget(new QLabel(" +" + S::number(num - 6)));
         legendRow->addStretch();
-        filters->setText(map->hidden.isEmpty()?"Alimentadores  ▾":S::number(num)+" de "+S::number(map->roots.size())+" visibles  ▾");
+        filters->setText(map->hidden.isEmpty()
+                             ? "Filtrar salidas  ▾"
+                             : S::number(num) + " de " + S::number(map->roots.size()) + " visibles  ▾");
     }
-    void applyFilter(QSet<S> hide){
-        map->hidden=hide;makeMap();
-        if(!items.isEmpty()&&!map->nodes.contains(selected))choose("buses/B0");
+    void applyFilter(QSet<S> hide) {
+        map->hidden = hide;
+        makeMap();
+        if (!items.isEmpty() && !map->nodes.contains(selected))
+            choose("buses/B0");
         map->fit();
     }
 
@@ -1002,8 +1153,10 @@ struct Window : QMainWindow {
         n = result.topology.network;
         sol = std::move(result);
         draw();
-        if(fit){canvas->fit();map->fit();}
-        else
+        if (fit) {
+            canvas->fit();
+            map->fit();
+        } else
             canvas->sheet.setSceneRect(canvas->sheet.itemsBoundingRect().adjusted(-550, -550, 550, 550));
     }
     void history(bool back) {
@@ -1067,7 +1220,8 @@ struct Window : QMainWindow {
             if (!pos.isNull())
                 a["layout"][key.toStdString()] = {pos.x(), pos.y()};
             load(a, true, true);
-            returnTo(key);remember(templateFor(key));
+            returnTo(key);
+            remember(templateFor(key));
         });
     }
     void edit(S key) {
@@ -1076,9 +1230,10 @@ struct Window : QMainWindow {
             auto *d = findItem(a, key);
             if (!d)
                 return;
-            if (settings(this, a, key.section('/', 0, 0).toStdString(), *d, false)){
+            if (settings(this, a, key.section('/', 0, 0).toStdString(), *d, false)) {
                 load(a);
-                if(!key.startsWith("buses/"))remember(templateFor(key));
+                if (!key.startsWith("buses/"))
+                    remember(templateFor(key));
             }
         });
     }
@@ -1136,11 +1291,16 @@ struct Window : QMainWindow {
                 return;
             auto c = selected.section('/', 0, 0).toStdString();
             auto a = n;
-            if(c=="buses"){
-                if(selected=="buses/B0"||!children.value(selected).empty()){statusBar()->showMessage("Solo se puede eliminar una barra terminal vacía y su enlace.",4400);return;}
-                choose(parents.value(selected));c=items[selected]->kind;
+            if (c == "buses") {
+                if (selected == "buses/B0" || !children.value(selected).empty()) {
+                    statusBar()->showMessage("Solo se puede eliminar una barra terminal vacía y su enlace.",
+                                             4400);
+                    return;
+                }
+                choose(parents.value(selected));
+                c = items[selected]->kind;
             }
-            auto parent=parents.value(selected);
+            auto parent = parents.value(selected);
             if (edge(c)) {
                 int b = current();
                 if (!children.value("buses/" + id(b)).isEmpty())
@@ -1157,7 +1317,9 @@ struct Window : QMainWindow {
                 list.end());
             if (a.contains("layout"))
                 a["layout"].erase(selected.toStdString());
-            load(a);if(items.contains(parent))returnTo(parent);
+            load(a);
+            if (items.contains(parent))
+                returnTo(parent);
         });
     }
     void split() {
@@ -1221,10 +1383,16 @@ struct Window : QMainWindow {
     void locate(const S &k) {
         if (!items.contains(k))
             return;
-        if(!map->nodes.contains(k))applyFilter({});
+        if (!map->nodes.contains(k))
+            applyFilter({});
         choose(k);
-        if(networkView()){map->focusKey(k);map->setFocus();return;}
-        canvas->setFocus();canvas->resetTransform();
+        if (networkView()) {
+            map->focusKey(k);
+            map->setFocus();
+            return;
+        }
+        canvas->setFocus();
+        canvas->resetTransform();
         canvas->centerOn(items[k]);
     }
     static S fold(S value) {
@@ -1564,7 +1732,8 @@ struct Window : QMainWindow {
                          S::number(sol.iterations) + " iter.");
         setWindowTitle("Simulador trifásico   /   " + txt(n, "name"));
         makeMap();
-        choose(items.contains(selected)&&(!networkView()||map->nodes.contains(selected)) ? selected : root(0));
+        choose(items.contains(selected) && (!networkView() || map->nodes.contains(selected)) ? selected
+                                                                                             : root(0));
     }
     void choose(S k) {
         if (!items.contains(k))
@@ -1618,15 +1787,16 @@ struct Window : QMainWindow {
             }
             if (c == "segments") {
                 const auto &f = sol.lineFlows.at(key).total;
-                line += "Envío   " + power(f.sending) + "\nRecepción   " + power(f.receiving) + "\nΔP   " +
-                        fmt(f.loss.real(), 2) + " W     ΔQ   " + fmt(f.loss.imag(), 2) + " var\n";
+                line += "\nEnvío\n" + power(f.sending) + "\nRecepción\n" + power(f.receiving) +
+                        "\nPérdidas\nΔP   " + fmt(f.loss.real(), 2) + " W     ΔQ   " + fmt(f.loss.imag(), 2) +
+                        " var\n";
             }
             if (c == "loads")
                 line += connectionName(txt(o, "kind")) + "   ·   " + txt(o, "model") + "\n" +
                         power(sol.loadPowers.at(key)) + "\n";
             if (c == "banks")
                 line += power(sol.bankPowers.at(key)) + "\n";
-            line += "\nCorrientes RMS\n";
+            line += "Corrientes RMS\n";
             for (auto &br : sol.topology.branches)
                 if (br.owner == key &&
                     ((c == "segments" && br.kind == "line") || (c == "loads" && br.kind == "load") ||
@@ -1637,7 +1807,11 @@ struct Window : QMainWindow {
         }
         bool device = !edge(c) && c != "buses";
         toggle->setVisible(device);
-        duplicate->setVisible(c!="buses");
+        duplicate->setVisible(c != "buses");
+        removeButton->setEnabled(removable(k));
+        removeButton->setToolTip(removable(k)      ? "Eliminar el elemento seleccionado"
+                                 : k == "buses/B0" ? "La barra de origen se conserva."
+                                                   : "Reasigna o elimina los elementos aguas abajo primero.");
         derive->setVisible(c == "segments");
         analyze->setVisible(c == "segments");
         if (device)
@@ -1676,7 +1850,8 @@ struct Window : QMainWindow {
     void replace(Json a, S file = {}) {
         if (!discard())
             return;
-        map->hidden.clear();load(a, false, true);
+        map->hidden.clear();
+        load(a, false, true);
         path = file;
         dirty = false;
         undo.clear();
@@ -1694,10 +1869,11 @@ struct Window : QMainWindow {
             QPainter p(&writer);
             if (!p.isActive())
                 throw NetworkError("No se pudo crear el PDF.");
-            if(networkView()){
+            if (networkView()) {
                 map->sceneData.clearSelection();
-                map->sceneData.render(&p,{},map->sceneData.itemsBoundingRect().adjusted(-20,-20,20,20));
-                map->highlight(selected);return;
+                map->sceneData.render(&p, {}, map->sceneData.itemsBoundingRect().adjusted(-20, -20, 20, 20));
+                map->highlight(selected);
+                return;
             }
             canvas->sheet.clearSelection();
             for (auto wire : wires)
@@ -1819,12 +1995,14 @@ struct Window : QMainWindow {
         act("Barras", [this] { results(); });
         act("Red JSON", [this] { raw(); });
         act("Casos", [this] {
-            QStringList all{"Parque industrial · 5 alimentadores","Subestación MT / BT"};
+            QStringList all{"Parque industrial · 5 alimentadores", "Subestación MT / BT"};
             for (auto &e : exampleNetworks())
                 all << str(e.first);
             auto a = QInputDialog::getItem(this, "Casos de estudio", "Escenario", all, 0, false);
             if (!a.isEmpty())
-                replace(all.indexOf(a)>1?exampleNetwork(all.indexOf(a)-2):all.indexOf(a)==1?example():editing::campus());
+                replace(all.indexOf(a) > 1    ? exampleNetwork(all.indexOf(a) - 2)
+                        : all.indexOf(a) == 1 ? example()
+                                              : editing::campus());
         });
         metrics->setMinimumHeight(40);
         metrics->setStyleSheet("background:#dff3ed;color:#14534b; font-weight:600;");
@@ -1842,96 +2020,162 @@ struct Window : QMainWindow {
             return w;
         };
         leftBox->addWidget(heading("INSERTAR"));
-        QMap<S,S> keys={{"segments","L"},{"transformers","T"},{"loads","C"},{"banks","B"},{"faults","A"}};
-        for(auto& c:groups)if(c!="buses"){
-            auto w=new QListWidgetItem("  "+keys[str(c)]+"     "+label(c),palette);
-            w->setToolTip("Arrastra a una barra o pulsa "+keys[str(c)]);
-            w->setData(Qt::UserRole,QByteArray::fromStdString(c));w->setSizeHint({146,31});
-        }
-        palette->setDragEnabled(true);palette->setFixedHeight(162);leftBox->addWidget(palette);
-        auto button=[&](QBoxLayout* l,S name,auto fn){
-            auto w=new QPushButton(name);w->setMinimumHeight(32);l->addWidget(w);
-            connect(w,&QPushButton::clicked,this,[this,fn]{attempt(fn);});return w;
+        QMap<S, S> keys = {
+            {"segments", "L"}, {"transformers", "T"}, {"loads", "C"}, {"banks", "B"}, {"faults", "A"}};
+        for (auto &c : groups)
+            if (c != "buses") {
+                auto w = new QListWidgetItem("  " + keys[str(c)] + "     " + label(c), palette);
+                w->setToolTip("Arrastra a una barra o pulsa " + keys[str(c)]);
+                w->setData(Qt::UserRole, QByteArray::fromStdString(c));
+                w->setSizeHint({146, 31});
+            }
+        palette->setDragEnabled(true);
+        palette->setFixedHeight(162);
+        leftBox->addWidget(palette);
+        auto button = [&](QBoxLayout *l, S name, auto fn) {
+            auto w = new QPushButton(name);
+            w->setMinimumHeight(32);
+            l->addWidget(w);
+            connect(w, &QPushButton::clicked, this, [this, fn] { attempt(fn); });
+            return w;
         };
-        button(leftBox,"Añadir por barra",[this]{create(palette->currentItem()->data(Qt::UserRole).toString().toStdString(),-1);});
+        button(leftBox, "Añadir por barra",
+               [this] { create(palette->currentItem()->data(Qt::UserRole).toString().toStdString(), -1); });
         palette->setCurrentRow(0);
-        connect(palette,&QListWidget::itemDoubleClicked,this,[this](auto* a){create(a->data(Qt::UserRole).toString().toStdString(),-1);});
-        auto rec=heading("RECIENTES    ·    ALT + 1–5");rec->setToolTip("Clic para repetir en la barra activa o arrastrar a otra. R repite el último.");
+        connect(palette, &QListWidget::itemDoubleClicked, this,
+                [this](auto *a) { create(a->data(Qt::UserRole).toString().toStdString(), -1); });
+        auto rec = heading("RECIENTES   Alt+1–5");
+        rec->setToolTip("Clic para repetir en la barra activa o arrastrar a otra. R repite el último.");
         leftBox->addWidget(rec);
-        recent->setDragEnabled(true);recent->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        recent->setDragEnabled(true);
+        recent->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         leftBox->addWidget(recent);
-        if(!testing){
-            try{
-                auto saved=Json::parse(preferences.value("recent/v1","[]").toByteArray().toStdString());
-                for(auto& entry:saved)if(historyTools.size()<5)historyTools.push_back(editing::Template::decode(entry));
-            }catch(const std::exception&){historyTools.clear();}
+        if (!testing) {
+            try {
+                auto saved = Json::parse(preferences.value("recent/v1", "[]").toByteArray().toStdString());
+                for (auto &entry : saved)
+                    if (historyTools.size() < 5)
+                        historyTools.push_back(editing::Template::decode(entry));
+            } catch (const std::exception &) {
+                historyTools.clear();
+            }
         }
         renderRecent();
-        connect(recent,&QListWidget::itemClicked,this,[this](QListWidgetItem* w){
-            int idx=recent->row(w);QTimer::singleShot(0,this,[this,idx]{attempt([&]{repeat(idx);});stack->currentWidget()->setFocus();});
+        connect(recent, &QListWidget::itemClicked, this, [this](QListWidgetItem *w) {
+            int idx = recent->row(w);
+            QTimer::singleShot(0, this, [this, idx] {
+                attempt([&] { repeat(idx); });
+                stack->currentWidget()->setFocus();
+            });
         });
         leftBox->addWidget(heading("RESULTADOS"));
-        auto mode=new QComboBox;mode->setObjectName("layer");
-        mode->addItems({"Operación","Tensión nominal","Flujo P y Q","Pérdidas"});
+        auto mode = new QComboBox;
+        mode->setObjectName("layer");
+        mode->addItems({"Operación", "Tensión nominal", "Flujo P y Q", "Pérdidas"});
         leftBox->addWidget(mode);
-        connect(mode,&QComboBox::currentIndexChanged,this,[this](int i){layer=i;draw();});
-        leftBox->addStretch();leftBox->addWidget(mini);splitPanel->addWidget(left);
-        stack->addWidget(canvas);stack->addWidget(map);
+        connect(mode, &QComboBox::currentIndexChanged, this, [this](int i) {
+            layer = i;
+            draw();
+        });
+        leftBox->addStretch();
+        leftBox->addWidget(mini);
+        splitPanel->addWidget(left);
+        stack->addWidget(canvas);
+        stack->addWidget(map);
         splitPanel->addWidget(stack);
-        auto nav=new QWidget;auto row=new QHBoxLayout(nav);row->setContentsMargins(12,5,12,5);row->setSpacing(8);
-        viewMode->addItems({"Alimentadores","Editor unifilar"});
+        auto nav = new QWidget;
+        auto row = new QHBoxLayout(nav);
+        row->setContentsMargins(12, 5, 12, 5);
+        row->setSpacing(8);
+        viewMode->addItems({"Alimentadores", "Editor unifilar"});
         viewMode->setMinimumWidth(161);
         row->addWidget(viewMode);
-        filters->setMenu(menu);filters->setPopupMode(QToolButton::InstantPopup);
-        filters->setStyleSheet("QToolButton {color:#254665;background:#eff4f8;border-radius:5px;padding:8px;} QToolButton::menu-indicator{image:none;}");
-        menu->setMaximumHeight(520);row->addWidget(filters);
-        legendRow->setContentsMargins(0,0,0,0);legendRow->setSpacing(4);
-        row->addWidget(legend,1);
-        auto zoom=[this](double amount){
-            if(networkView())map->zoom(amount);
-            else {auto z=canvas->transform().m11();if(z*amount<5&&z*amount>.00005)canvas->scale(amount,amount);}
+        filters->setMenu(menu);
+        filters->setPopupMode(QToolButton::InstantPopup);
+        filters->setStyleSheet(
+            "QToolButton {color:#254665;background:#eff4f8;border-radius:5px;padding:8px;} "
+            "QToolButton::menu-indicator{image:none;}");
+        menu->setMaximumHeight(520);
+        row->addWidget(filters);
+        legendRow->setContentsMargins(0, 0, 0, 0);
+        legendRow->setSpacing(4);
+        row->addWidget(legend, 1);
+        auto zoom = [this](double amount) {
+            if (networkView())
+                map->zoom(amount);
+            else {
+                auto z = canvas->transform().m11();
+                if (z * amount < 5 && z * amount > .00005)
+                    canvas->scale(amount, amount);
+            }
         };
-        auto zoomButton=[&](S t,S tip,auto slot){
-            auto w=new QPushButton(t);w->setFixedWidth(38);w->setToolTip(tip);row->addWidget(w);connect(w,&QPushButton::clicked,this,slot);
+        auto zoomButton = [&](S t, S tip, auto slot) {
+            auto w = new QPushButton(t);
+            w->setFixedWidth(t.size() > 1 ? 72 : 38);
+            w->setToolTip(tip);
+            row->addWidget(w);
+            connect(w, &QPushButton::clicked, this, slot);
         };
-        zoomButton("−","Alejar",[zoom]{zoom(.8);});
-        mapScale->setFixedWidth(54);mapScale->setAlignment(Qt::AlignCenter);
-        row->addWidget(mapScale);zoomButton("+","Acercar",[zoom]{zoom(1.25);});
-        zoomButton("⛶","Ajustar a la ventana  ·  Ctrl+0",[this]{fitActive();});
-        auto help=new QPushButton("Atajos   F1");row->addWidget(help);
-        auto helpAction=new QAction(this);helpAction->setShortcut(Qt::Key_F1);addAction(helpAction);
-        connect(helpAction,&QAction::triggered,this,[this]{QMessageBox::information(this,"Atajos de edición",
-            "Selecciona un equipo en el esquema.\n\n"
-            "Supr     Eliminar un equipo o tramo terminal\n"
-            "Ctrl+D     Duplicar en el mismo origen\nCtrl+C / Ctrl+V     Copiar y pegar en otra barra\n"
-            "R     Repetir el último en la barra activa\nAlt+1 a Alt+5     Usar una configuración reciente\n"
-            "L / T / C / B / A     Línea, transformador, carga, banco o falla\n"
-            "F2 o Intro     Editar propiedades\nEspacio     Conectar o desconectar\nF     Centrar el equipo\n"
-            "Ctrl+F     Buscar conexiones\nCtrl+L     Estudiar flujos\nCtrl+0     Ajustar vista\n"
-            "Ctrl+Z / Ctrl+Y     Deshacer o rehacer\n\n"
-            "En un enlace, la barra activa es la de destino. Al duplicarlo se crea una salida paralela desde la barra de origen, con barra final propia, sin copiar equipos aguas abajo.");});
-        connect(help,&QPushButton::clicked,helpAction,&QAction::trigger);
-        l->insertWidget(2,nav);
-        map->updated=[this]{mapScale->setText(S::number(map->transform().m11()*100,'g',3)+" %");mini->viewport()->update();};
-        auto changeView=[this](int index){
-            stack->setCurrentWidget(index?static_cast<QWidget*>(canvas):static_cast<QWidget*>(map));
-            filters->setVisible(!index);legend->setVisible(!index);mapScale->setVisible(!index);
+        zoomButton("−", "Alejar", [zoom] { zoom(.8); });
+        mapScale->setFixedWidth(54);
+        mapScale->setAlignment(Qt::AlignCenter);
+        row->addWidget(mapScale);
+        zoomButton("+", "Acercar", [zoom] { zoom(1.25); });
+        zoomButton("Ajustar", "Ajustar a la ventana  ·  Ctrl+0", [this] { fitActive(); });
+        auto help = new QPushButton("Atajos   F1");
+        row->addWidget(help);
+        auto helpAction = new QAction(this);
+        helpAction->setShortcut(Qt::Key_F1);
+        addAction(helpAction);
+        connect(helpAction, &QAction::triggered, this, [this] {
+            QMessageBox::information(
+                this, "Atajos de edición",
+                "Selecciona un equipo en el esquema.\n\n"
+                "Supr     Eliminar un equipo o tramo terminal\n"
+                "Ctrl+D     Duplicar en el mismo origen\nCtrl+C / Ctrl+V     Copiar y pegar en otra barra\n"
+                "R     Repetir el último en la barra activa\nAlt+1 a Alt+5     Usar una configuración "
+                "reciente\n"
+                "L / T / C / B / A     Línea, transformador, carga, banco o falla\n"
+                "F2 o Intro     Editar propiedades\nEspacio     Conectar o desconectar\nF     Centrar el "
+                "equipo\n"
+                "Ctrl+F     Buscar conexiones\nCtrl+L     Estudiar flujos\nCtrl+0     Ajustar vista\n"
+                "Ctrl+Z / Ctrl+Y     Deshacer o rehacer\n\n"
+                "En un enlace, la barra activa es la de destino. Al duplicarlo se crea una salida paralela "
+                "desde la barra de origen, con barra final propia, sin copiar equipos aguas abajo.");
+        });
+        connect(help, &QPushButton::clicked, helpAction, &QAction::trigger);
+        l->insertWidget(2, nav);
+        map->updated = [this] {
+            mapScale->setText(S::number(map->transform().m11() * 100, 'g', 3) + " %");
+            mini->viewport()->update();
+        };
+        auto changeView = [this](int index) {
+            stack->setCurrentWidget(index ? static_cast<QWidget *>(canvas) : static_cast<QWidget *>(map));
+            filters->setVisible(!index);
+            legend->setVisible(!index);
+            mapScale->setVisible(!index);
             mini->setVisible(!index);
-            if(!items.isEmpty()&&!index&&!map->nodes.contains(selected))applyFilter({});
-            if(!items.empty())fitActive();
+            if (!items.isEmpty() && !index && !map->nodes.contains(selected))
+                applyFilter({});
+            if (!items.empty())
+                fitActive();
             stack->currentWidget()->setFocus();
         };
-        connect(viewMode,&QComboBox::currentIndexChanged,this,changeView);changeView(0);
-        map->select=[this](S key){choose(key);};
-        map->edit=[this](S key){edit(key);};
-        map->add=[this](Key type,int b){dispatch(type,b,{});};
-        for(auto* v:{static_cast<QGraphicsView*>(canvas),static_cast<QGraphicsView*>(map)}){
+        connect(viewMode, &QComboBox::currentIndexChanged, this, changeView);
+        changeView(0);
+        map->select = [this](S key) { choose(key); };
+        map->edit = [this](S key) { edit(key); };
+        map->add = [this](Key type, int b) { dispatch(type, b, {}); };
+        for (auto *v : {static_cast<QGraphicsView *>(canvas), static_cast<QGraphicsView *>(map)}) {
             v->setContextMenuPolicy(Qt::CustomContextMenu);
-            connect(v,&QWidget::customContextMenuRequested,this,[this,v](QPoint pos){
-                S k=selected;
-                if(v==canvas){if(auto p=canvas->at(pos))k=p->key;}
-                else if(auto p=map->at(pos))k=p->key;
-                contextMenuFor(k,v->viewport()->mapToGlobal(pos));
+            connect(v, &QWidget::customContextMenuRequested, this, [this, v](QPoint pos) {
+                S k = selected;
+                if (v == canvas) {
+                    if (auto p = canvas->at(pos))
+                        k = p->key;
+                } else if (auto p = map->at(pos))
+                    k = p->key;
+                contextMenuFor(k, v->viewport()->mapToGlobal(pos));
             });
         }
         auto right = new QWidget;
@@ -1978,20 +2222,20 @@ struct Window : QMainWindow {
             d["enabled"] = !d.at("enabled").get<bool>();
             load(a);
         });
-        duplicate=button(rightBox,"Duplicar     Ctrl+D",[this]{duplicateNow();});
+        duplicate = button(rightBox, "Duplicar     Ctrl+D", [this] { duplicateNow(); });
         analyze = button(rightBox, "Flujos y fasores", [this] { flows(); });
         derive = button(rightBox, "Derivar en línea", [this] { split(); });
-        button(rightBox, "Eliminar     Supr", [this] { remove(); });
+        removeButton = button(rightBox, "Eliminar     Supr", [this] { remove(); });
 
         auto solve = new QLabel("●   Cálculo verificado\n      LCK y balance de potencia");
         solve->setStyleSheet("color:#00796f;font-size:12px;");
         rightBox->addWidget(solve);
         splitPanel->addWidget(right);
         splitPanel->setStretchFactor(1, 1);
-        splitPanel->setSizes({202, 970, 268});
+        splitPanel->setSizes({202, 944, 294});
         canvas->select = [this](S k) { choose(k); };
         canvas->edit = [this](S k) { edit(k); };
-        canvas->add = [this](Key c, int b, QPointF p) { dispatch(c,b,p); };
+        canvas->add = [this](Key c, int b, QPointF p) { dispatch(c, b, p); };
         canvas->message = [this](S msg) { statusBar()->showMessage(msg, 3500); };
         canvas->warning = [this](S key, int bus) { return warning(key, bus); };
         canvas->attach = [this](S k, int b) { attach(k, b); };
@@ -2001,7 +2245,7 @@ struct Window : QMainWindow {
         };
         statusBar()->showMessage(
             "  Rueda para ampliar  ·  Arrastra el fondo para desplazarte  ·  Doble clic para editar  ·  "
-            "Valores RMS  ·  Corriente de línea mostrada en fase A  ·  Tensión AB");
+            "Valores RMS  ·  Corriente de fase A  ·  Tensión AB en pu en la vista de operación");
         load(editing::campus(), false);
     }
 };
@@ -2025,56 +2269,118 @@ int main(int argc, char **argv) {
     try {
         Window w;
         if (app.arguments().contains("--check")) {
+            QFile::remove("editor-error.txt");
             w.show();
             app.processEvents();
-            w.map->fit();app.processEvents();
-            if(!w.grab().save("alimentadores.png"))return 17;
-            auto campus=w.n;
-            if(w.map->roots.size()!=5||w.map->nodes.size()!=w.items.size())return 18;
-            auto& scene=w.map->sceneData;
-            for(auto* node:w.map->nodes){
-                for(auto other:scene.items(node->sceneBoundingRect(),Qt::IntersectsItemBoundingRect)){
-                    if(auto mark=dynamic_cast<feeder::Mark*>(other);mark&&mark!=node&&mark->sceneBoundingRect().intersects(node->sceneBoundingRect())){
-                        qCritical() << "Colisión" << node->key << node->pos() << mark->key << mark->pos();return 19;
+            w.map->fit();
+            app.processEvents();
+            if (!w.grab().save("alimentadores.png"))
+                return 17;
+            auto campus = w.n;
+            if (w.map->roots.size() != 5 || w.map->nodes.size() != w.items.size())
+                return 18;
+            auto &scene = w.map->sceneData;
+            for (auto *node : w.map->nodes) {
+                for (auto other : scene.items(node->sceneBoundingRect(), Qt::IntersectsItemBoundingRect)) {
+                    if (auto mark = dynamic_cast<feeder::Mark *>(other);
+                        mark && mark != node &&
+                        mark->sceneBoundingRect().intersects(node->sceneBoundingRect())) {
+                        qCritical() << "Colisión" << node->key << node->pos() << mark->key << mark->pos();
+                        return 19;
                     }
                 }
             }
-            auto first=w.map->roots.front();
+            auto first = w.map->roots.front();
             w.applyFilter({first});
-            if(w.map->nodes.contains(first)||w.n!=campus)return 20;
+            if (w.map->nodes.contains(first) || w.n != campus)
+                return 20;
             w.locate(first);
-            if(w.selected!=first||!w.map->nodes.contains(first))return 21;
-            auto* board=w.map->viewport();
-            auto hit=[&](S key){QTest::mouseClick(board,Qt::LeftButton,{},w.map->mapFromScene(w.map->nodes[key]->pos()));};
-            auto count=w.n["loads"].size();
-            w.map->fit();hit("loads/C1");
-            if(w.selected!="loads/C1")return 22;
-            QTest::keyClick(board,Qt::Key_D,Qt::ControlModifier);
-            if(w.n["loads"].size()!=count+1||w.historyTools.size()!=1)return 23;
-            QTest::keyClick(board,Qt::Key_Delete);
-            if(w.n!=campus)return 24;
+            if (w.selected != first || !w.map->nodes.contains(first))
+                return 21;
+            auto *board = w.map->viewport();
+            auto hit = [&](S key) {
+                QTest::mouseClick(board, Qt::LeftButton, {}, w.map->mapFromScene(w.map->nodes[key]->pos()));
+            };
+            auto count = w.n["loads"].size();
+            w.map->fit();
+            hit("loads/C1");
+            if (w.selected != "loads/C1")
+                return 22;
+            QTest::keyClick(board, Qt::Key_D, Qt::ControlModifier);
+            if (w.n["loads"].size() != count + 1 || w.historyTools.size() != 1)
+                return 23;
+            QTest::keyClick(board, Qt::Key_Delete);
+            if (w.n != campus)
+                return 24;
             w.choose("loads/C1");
-            QTest::keyClick(board,Qt::Key_C,Qt::ControlModifier);
-            w.choose("buses/B2");QTest::keyClick(board,Qt::Key_V,Qt::ControlModifier);
-            if(w.n["loads"].back().at("bus")!=2)return 25;
+            QTest::keyClick(board, Qt::Key_C, Qt::ControlModifier);
+            w.choose("buses/B2");
+            QTest::keyClick(board, Qt::Key_V, Qt::ControlModifier);
+            if (w.n["loads"].back().at("bus") != 2)
+                return 25;
             w.history(true);
-            w.choose("buses/B2");QTest::keyClick(board,Qt::Key_R);
-            if(w.n["loads"].size()!=count+1)return 26;
-            w.history(true);w.choose("buses/B2");
-            QTest::keyClick(board,Qt::Key_1,Qt::AltModifier);
-            if(w.n["loads"].size()!=count+1)return 27;
-            w.history(true);w.choose("segments/L1");w.duplicateNow();
-            if(w.n["buses"].size()!=campus["buses"].size()+1||w.n["loads"]!=campus["loads"])return 28;
-            w.remove();if(w.n!=campus)return 29;
-            w.choose("transformers/T4");w.duplicateNow();
-            if(w.n["buses"].back()["v_ll"]!=400)return 30;
+            w.choose("buses/B2");
+            QTest::keyClick(board, Qt::Key_R);
+            if (w.n["loads"].size() != count + 1)
+                return 26;
             w.history(true);
-            w.choose("buses/B0");w.remove();if(w.n!=campus)return 31;
-            w.choose("loads/C4");w.copyTool();
-            w.choose("segments/L1");w.map->fit();app.processEvents();
+            w.choose("buses/B2");
+            QTest::keyClick(board, Qt::Key_1, Qt::AltModifier);
+            if (w.n["loads"].size() != count + 1)
+                return 27;
+            w.history(true);
+            bool refused = false;
+            try {
+                w.repeat(0, 4);
+            } catch (const NetworkError &) {
+                refused = true;
+            }
+            if (!refused || w.n != campus)
+                return 35;
+            w.choose("segments/L1");
+            w.duplicateNow();
+            if (w.n["buses"].size() != campus["buses"].size() + 1 || w.n["loads"] != campus["loads"])
+                return 28;
+            w.remove();
+            if (w.n != campus)
+                return 29;
+            w.choose("transformers/T4");
+            w.duplicateNow();
+            if (w.n["buses"].back()["v_ll"] != 400)
+                return 30;
+            w.history(true);
+            w.choose("buses/B0");
+            w.remove();
+            if (w.n != campus || w.removeButton->isEnabled())
+                return 31;
+            w.choose("segments/L1");
+            if (w.removeButton->isEnabled())
+                return 36;
+            w.choose("loads/C4");
+            if (!w.removeButton->isEnabled())
+                return 37;
+            w.copyTool();
+            w.choose("segments/L1");
+            w.map->fit();
+            app.processEvents();
+            w.statusBar()->clearMessage();
             w.grab().save("red.png");
-            w.historyTools.clear();w.renderRecent();w.undo.clear();w.redo.clear();w.dirty=false;w.selected="transformers/T1";
-            w.viewMode->setCurrentIndex(1);w.load(example(),false,true);
+            auto layerBox = w.findChild<QComboBox *>("layer");
+            layerBox->setCurrentIndex(2);
+            w.applyFilter({"segments/L11", "segments/L7", "segments/L20"});
+            w.map->fit();
+            app.processEvents();
+            w.grab().save("detalle-red.png");
+            w.applyFilter({});
+            layerBox->setCurrentIndex(0);
+            w.historyTools.clear();
+            w.renderRecent();
+            w.undo.clear();
+            w.redo.clear();
+            w.dirty = false;
+            w.selected = "transformers/T1";
+            w.viewMode->setCurrentIndex(1);
+            w.load(example(), false, true);
             w.canvas->fit();
             app.processEvents();
             if (!w.grab().save("unifilar.png"))
@@ -2194,14 +2500,47 @@ int main(int argc, char **argv) {
                 return 10;
             for (int i = 0; i < 13; i++)
                 w.load(exampleNetwork(i), false);
+            // Validate the complete UI pipeline, including both scenes and lookup across hidden feeders.
+            Json large = {{"name", "Red de prueba de 1000 barras"},
+                          {"source", {{"v_ll", 12000}}},
+                          {"buses", Json::array()},
+                          {"segments", Json::array()}};
+            for (int i = 0; i < 1000; ++i) {
+                large["buses"].push_back({{"id", i}, {"v_ll", 12000}});
+                if (!i)
+                    continue;
+                auto line = editing::newSegment(i);
+                line["from_bus"] = (i - 1) / 2;
+                large["segments"].push_back(line);
+            }
+            large["loads"].push_back(
+                {{"id", "fin"}, {"kind", "LN"}, {"bus", 999}, {"model", "Z"}, {"z", {{"a", {2500., 0.}}}}});
+            w.viewMode->setCurrentIndex(0);
+            w.load(large, false, true);
+            app.processEvents();
+            if (w.map->nodes.size() != 2000 || w.items.size() != 2000 || w.map->roots.size() != 2)
+                return 32;
+            const S last = "loads/fin";
+            w.applyFilter({w.map->membership.value(last)});
+            if (w.map->nodes.contains(last))
+                return 33;
+            w.locate(last);
+            if (w.selected != last || !w.map->nodes.contains(last) ||
+                !w.map->viewport()->rect().contains(
+                    w.map->mapFromScene(w.map->nodes.value(last)->scenePos())))
+                return 34;
             return 0;
         }
         w.showMaximized();
         QTimer::singleShot(0, w.canvas, [&] { w.fitActive(); });
         return app.exec();
     } catch (const std::exception &e) {
-        if (app.arguments().contains("--check"))
+        if (app.arguments().contains("--check")) {
             qCritical("%s", e.what());
+            QFile log("editor-error.txt");
+            if (log.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                log.write(e.what());
+        }
         if (!app.arguments().contains("--check"))
             QMessageBox::critical(nullptr, "Simulador", e.what());
         return 1;
