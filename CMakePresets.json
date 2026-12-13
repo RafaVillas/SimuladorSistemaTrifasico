@@ -1,0 +1,9 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {"name":"mingw","displayName":"Windows · MinGW GCC + Ninja","generator":"Ninja","binaryDir":"${sourceDir}/build/mingw","cacheVariables":{"CMAKE_BUILD_TYPE":"Release","CMAKE_CXX_COMPILER":"g++"}},
+    {"name":"vs2022","displayName":"Visual Studio 2022 x64","generator":"Visual Studio 17 2022","architecture":"x64","binaryDir":"${sourceDir}/build/vs2022"}
+  ],
+  "buildPresets":[{"name":"mingw","configurePreset":"mingw"},{"name":"vs2022","configurePreset":"vs2022","configuration":"Release"}],
+  "testPresets":[{"name":"mingw","configurePreset":"mingw","output":{"outputOnFailure":true}},{"name":"vs2022","configurePreset":"vs2022","configuration":"Release","output":{"outputOnFailure":true}}]
+}

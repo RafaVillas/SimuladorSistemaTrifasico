@@ -1,0 +1,274 @@
+{
+  "schema_version": 2,
+  "name": "3 · Demanda distribuida · 12 kV",
+  "description": "Alimentador de tres tramos y tres cargas definidas por potencias nominales, modeladas como impedancias constantes. Valores didácticos, no datos medidos de una instalación.",
+  "source": {
+    "v_ll": 12000.0,
+    "frequency_hz": 50.0,
+    "sequence": "abc",
+    "angle_deg": 0.0,
+    "unbalanced": false,
+    "phases": {
+      "a": {
+        "magnitude_v": 6928.20323027551,
+        "angle_deg": 0.0
+      },
+      "b": {
+        "magnitude_v": 6928.20323027551,
+        "angle_deg": -120.0
+      },
+      "c": {
+        "magnitude_v": 6928.20323027551,
+        "angle_deg": 120.0
+      }
+    },
+    "z": {
+      "a": [
+        0.0,
+        0.0
+      ],
+      "b": [
+        0.0,
+        0.0
+      ],
+      "c": [
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "conductors": 4,
+  "demand_multiplier": 1.0,
+  "segments": [
+    {
+      "id": "s1",
+      "name": "Tramo 1",
+      "from_bus": 0,
+      "to_bus": 1,
+      "length_km": 0.6,
+      "impedance_unit": "ohm/km",
+      "z": {
+        "a": [
+          0.4,
+          0.35
+        ],
+        "b": [
+          0.4,
+          0.35
+        ],
+        "c": [
+          0.4,
+          0.35
+        ]
+      },
+      "neutral_mode": "finite",
+      "neutral_z": [
+        0.65,
+        0.35
+      ]
+    },
+    {
+      "id": "s2",
+      "name": "Tramo 2",
+      "from_bus": 1,
+      "to_bus": 2,
+      "length_km": 0.8,
+      "impedance_unit": "ohm/km",
+      "z": {
+        "a": [
+          0.4,
+          0.35
+        ],
+        "b": [
+          0.4,
+          0.35
+        ],
+        "c": [
+          0.4,
+          0.35
+        ]
+      },
+      "neutral_mode": "finite",
+      "neutral_z": [
+        0.65,
+        0.35
+      ]
+    },
+    {
+      "id": "s3",
+      "name": "Tramo 3",
+      "from_bus": 2,
+      "to_bus": 3,
+      "length_km": 1.0,
+      "impedance_unit": "ohm/km",
+      "z": {
+        "a": [
+          0.4,
+          0.35
+        ],
+        "b": [
+          0.4,
+          0.35
+        ],
+        "c": [
+          0.4,
+          0.35
+        ]
+      },
+      "neutral_mode": "finite",
+      "neutral_z": [
+        0.65,
+        0.35
+      ]
+    }
+  ],
+  "loads": [
+    {
+      "id": "l1",
+      "name": "Carga de barra 1",
+      "bus": 1,
+      "kind": "Y",
+      "enabled": true,
+      "neutral": "bus",
+      "phases": "a",
+      "model": "PQ",
+      "z": {
+        "a": [
+          10.0,
+          6.0
+        ],
+        "b": [
+          10.0,
+          6.0
+        ],
+        "c": [
+          10.0,
+          6.0
+        ]
+      },
+      "pq": {
+        "a": [
+          80000.0,
+          35000.0
+        ],
+        "b": [
+          80000.0,
+          35000.0
+        ],
+        "c": [
+          80000.0,
+          35000.0
+        ]
+      },
+      "v_nom": 6928.20323027551,
+      "multiplier": 1.0,
+      "branch_multipliers": {
+        "a": 1.0,
+        "b": 1.0,
+        "c": 1.0
+      }
+    },
+    {
+      "id": "l2",
+      "name": "Carga de barra 2",
+      "bus": 2,
+      "kind": "Y",
+      "enabled": true,
+      "neutral": "bus",
+      "phases": "a",
+      "model": "PQ",
+      "z": {
+        "a": [
+          10.0,
+          6.0
+        ],
+        "b": [
+          10.0,
+          6.0
+        ],
+        "c": [
+          10.0,
+          6.0
+        ]
+      },
+      "pq": {
+        "a": [
+          110000.0,
+          60000.0
+        ],
+        "b": [
+          110000.0,
+          60000.0
+        ],
+        "c": [
+          110000.0,
+          60000.0
+        ]
+      },
+      "v_nom": 6928.20323027551,
+      "multiplier": 1.0,
+      "branch_multipliers": {
+        "a": 1.0,
+        "b": 1.0,
+        "c": 1.0
+      }
+    },
+    {
+      "id": "l3",
+      "name": "Carga de barra 3",
+      "bus": 3,
+      "kind": "Y",
+      "enabled": true,
+      "neutral": "bus",
+      "phases": "a",
+      "model": "PQ",
+      "z": {
+        "a": [
+          10.0,
+          6.0
+        ],
+        "b": [
+          10.0,
+          6.0
+        ],
+        "c": [
+          10.0,
+          6.0
+        ]
+      },
+      "pq": {
+        "a": [
+          140000.0,
+          70000.0
+        ],
+        "b": [
+          140000.0,
+          70000.0
+        ],
+        "c": [
+          140000.0,
+          70000.0
+        ]
+      },
+      "v_nom": 6928.20323027551,
+      "multiplier": 1.0,
+      "branch_multipliers": {
+        "a": 1.0,
+        "b": 1.0,
+        "c": 1.0
+      }
+    }
+  ],
+  "banks": [],
+  "observations": [
+    "Los P y Q declarados son por rama, a 12/√3 kV; la potencia total nominal suma las tres fases.",
+    "Aumenta el multiplicador: escala la admitancia y vuelve a resolver la red.",
+    "Al cambiar la tensión cambia la potencia real; este modelo no representa una carga de potencia constante.",
+    "La corriente de cada tramo abastece sus cargas aguas abajo."
+  ],
+  "earth_return_z": [
+    0.0,
+    0.0
+  ],
+  "faults": []
+}

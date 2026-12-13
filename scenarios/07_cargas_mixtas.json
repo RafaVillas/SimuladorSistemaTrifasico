@@ -1,0 +1,323 @@
+{
+  "schema_version": 2,
+  "name": "7 · Cargas mixtas en cuatro barras",
+  "description": "Cargas LN, LL, Y y Δ distribuidas y un banco Y con neutro físico. Valores didácticos, no datos medidos de una instalación.",
+  "source": {
+    "v_ll": 380.0,
+    "frequency_hz": 50.0,
+    "sequence": "abc",
+    "angle_deg": 0.0,
+    "unbalanced": false,
+    "phases": {
+      "a": {
+        "magnitude_v": 219.3931022920578,
+        "angle_deg": 0.0
+      },
+      "b": {
+        "magnitude_v": 219.3931022920578,
+        "angle_deg": -120.0
+      },
+      "c": {
+        "magnitude_v": 219.3931022920578,
+        "angle_deg": 120.0
+      }
+    },
+    "z": {
+      "a": [
+        0.0,
+        0.0
+      ],
+      "b": [
+        0.0,
+        0.0
+      ],
+      "c": [
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "conductors": 4,
+  "demand_multiplier": 1.0,
+  "segments": [
+    {
+      "id": "s1",
+      "name": "Tramo 1",
+      "from_bus": 0,
+      "to_bus": 1,
+      "length_km": 0.08,
+      "impedance_unit": "ohm/km",
+      "z": {
+        "a": [
+          0.4,
+          0.3
+        ],
+        "b": [
+          0.4,
+          0.3
+        ],
+        "c": [
+          0.4,
+          0.3
+        ]
+      },
+      "neutral_mode": "finite",
+      "neutral_z": [
+        0.7,
+        0.3
+      ]
+    },
+    {
+      "id": "s2",
+      "name": "Tramo 2",
+      "from_bus": 1,
+      "to_bus": 2,
+      "length_km": 0.1,
+      "impedance_unit": "ohm/km",
+      "z": {
+        "a": [
+          0.4,
+          0.3
+        ],
+        "b": [
+          0.4,
+          0.3
+        ],
+        "c": [
+          0.4,
+          0.3
+        ]
+      },
+      "neutral_mode": "finite",
+      "neutral_z": [
+        0.7,
+        0.3
+      ]
+    },
+    {
+      "id": "s3",
+      "name": "Tramo 3",
+      "from_bus": 2,
+      "to_bus": 3,
+      "length_km": 0.12,
+      "impedance_unit": "ohm/km",
+      "z": {
+        "a": [
+          0.4,
+          0.3
+        ],
+        "b": [
+          0.4,
+          0.3
+        ],
+        "c": [
+          0.4,
+          0.3
+        ]
+      },
+      "neutral_mode": "finite",
+      "neutral_z": [
+        0.7,
+        0.3
+      ]
+    },
+    {
+      "id": "s4",
+      "name": "Tramo 4",
+      "from_bus": 3,
+      "to_bus": 4,
+      "length_km": 0.1,
+      "impedance_unit": "ohm/km",
+      "z": {
+        "a": [
+          0.4,
+          0.3
+        ],
+        "b": [
+          0.4,
+          0.3
+        ],
+        "c": [
+          0.4,
+          0.3
+        ]
+      },
+      "neutral_mode": "finite",
+      "neutral_z": [
+        0.7,
+        0.3
+      ]
+    }
+  ],
+  "loads": [
+    {
+      "id": "l1",
+      "name": "Monofásica a−n",
+      "bus": 1,
+      "kind": "LN",
+      "enabled": true,
+      "neutral": "bus",
+      "phases": "a",
+      "model": "Z",
+      "z": {
+        "a": [
+          12.0,
+          8.0
+        ]
+      },
+      "pq": {
+        "a": [
+          1000.0,
+          500.0
+        ]
+      },
+      "v_nom": 219.3931022920578,
+      "multiplier": 1.0,
+      "branch_multipliers": {
+        "a": 1.0
+      }
+    },
+    {
+      "id": "l2",
+      "name": "Monofásica a−b",
+      "bus": 2,
+      "kind": "LL",
+      "enabled": true,
+      "neutral": "bus",
+      "phases": "ab",
+      "model": "Z",
+      "z": {
+        "ab": [
+          24.0,
+          10.0
+        ]
+      },
+      "pq": {
+        "ab": [
+          1000.0,
+          500.0
+        ]
+      },
+      "v_nom": 380.0,
+      "multiplier": 1.0,
+      "branch_multipliers": {
+        "ab": 1.0
+      }
+    },
+    {
+      "id": "l3",
+      "name": "Trifásica Y",
+      "bus": 3,
+      "kind": "Y",
+      "enabled": true,
+      "neutral": "bus",
+      "phases": "a",
+      "model": "Z",
+      "z": {
+        "a": [
+          20.0,
+          10.0
+        ],
+        "b": [
+          20.0,
+          10.0
+        ],
+        "c": [
+          20.0,
+          10.0
+        ]
+      },
+      "pq": {
+        "a": [
+          1000.0,
+          500.0
+        ],
+        "b": [
+          1000.0,
+          500.0
+        ],
+        "c": [
+          1000.0,
+          500.0
+        ]
+      },
+      "v_nom": 219.3931022920578,
+      "multiplier": 1.0,
+      "branch_multipliers": {
+        "a": 1.0,
+        "b": 1.0,
+        "c": 1.0
+      }
+    },
+    {
+      "id": "l4",
+      "name": "Trifásica Δ",
+      "bus": 4,
+      "kind": "D",
+      "enabled": true,
+      "neutral": "bus",
+      "phases": "a",
+      "model": "Z",
+      "z": {
+        "ab": [
+          60.0,
+          20.0
+        ],
+        "bc": [
+          75.0,
+          30.0
+        ],
+        "ca": [
+          60.0,
+          20.0
+        ]
+      },
+      "pq": {
+        "ab": [
+          1000.0,
+          500.0
+        ],
+        "bc": [
+          1000.0,
+          500.0
+        ],
+        "ca": [
+          1000.0,
+          500.0
+        ]
+      },
+      "v_nom": 380.0,
+      "multiplier": 1.0,
+      "branch_multipliers": {
+        "ab": 1.0,
+        "bc": 1.0,
+        "ca": 1.0
+      }
+    }
+  ],
+  "banks": [
+    {
+      "id": "c1",
+      "name": "Banco Y en barra 3",
+      "bus": 3,
+      "connection": "Y",
+      "neutral": "bus",
+      "enabled": true,
+      "mode": "uf",
+      "value": 20.0,
+      "v_nom_ll": 380.0,
+      "multiplier": 1.0
+    }
+  ],
+  "observations": [
+    "Selecciona cada dispositivo en el esquema y compara su corriente con la corriente de los tramos.",
+    "La carga LL y las ramas Δ se conectan entre fases y no inyectan corriente al neutro.",
+    "El banco Y toma su tensión entre cada fase y el neutro local; no usa VLL como tensión de cada capacitor.",
+    "Desactiva una carga y observa los cambios simultáneos en tensión, corriente y potencia."
+  ],
+  "earth_return_z": [
+    0.0,
+    0.0
+  ],
+  "faults": []
+}

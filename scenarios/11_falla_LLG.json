@@ -1,0 +1,163 @@
+{
+  "schema_version": 2,
+  "name": "11 · Falla bifásica a tierra",
+  "description": "Falla localizada en barra 2; la impedancia de fuente y las líneas limitan su corriente. Valores didácticos, no datos medidos de una instalación.",
+  "source": {
+    "v_ll": 380.0,
+    "frequency_hz": 50.0,
+    "sequence": "abc",
+    "angle_deg": 0.0,
+    "unbalanced": false,
+    "phases": {
+      "a": {
+        "magnitude_v": 219.3931022920578,
+        "angle_deg": 0.0
+      },
+      "b": {
+        "magnitude_v": 219.3931022920578,
+        "angle_deg": -120.0
+      },
+      "c": {
+        "magnitude_v": 219.3931022920578,
+        "angle_deg": 120.0
+      }
+    },
+    "z": {
+      "a": [
+        0.05,
+        0.1
+      ],
+      "b": [
+        0.05,
+        0.1
+      ],
+      "c": [
+        0.05,
+        0.1
+      ]
+    }
+  },
+  "conductors": 4,
+  "demand_multiplier": 1.0,
+  "segments": [
+    {
+      "id": "s1",
+      "name": "Tramo 1",
+      "from_bus": 0,
+      "to_bus": 1,
+      "length_km": 0.1,
+      "impedance_unit": "ohm",
+      "z": {
+        "a": [
+          0.08,
+          0.06
+        ],
+        "b": [
+          0.08,
+          0.06
+        ],
+        "c": [
+          0.08,
+          0.06
+        ]
+      },
+      "neutral_mode": "finite",
+      "neutral_z": [
+        0.12,
+        0.04
+      ]
+    },
+    {
+      "id": "s2",
+      "name": "Tramo 2",
+      "from_bus": 1,
+      "to_bus": 2,
+      "length_km": 0.1,
+      "impedance_unit": "ohm",
+      "z": {
+        "a": [
+          0.08,
+          0.06
+        ],
+        "b": [
+          0.08,
+          0.06
+        ],
+        "c": [
+          0.08,
+          0.06
+        ]
+      },
+      "neutral_mode": "finite",
+      "neutral_z": [
+        0.12,
+        0.04
+      ]
+    }
+  ],
+  "loads": [
+    {
+      "id": "l1",
+      "name": "Carga previa a la falla",
+      "bus": 1,
+      "kind": "Y",
+      "enabled": true,
+      "neutral": "bus",
+      "phases": "a",
+      "model": "Z",
+      "z": {
+        "a": [
+          10.0,
+          6.0
+        ],
+        "b": [
+          10.0,
+          6.0
+        ],
+        "c": [
+          10.0,
+          6.0
+        ]
+      },
+      "pq": {
+        "a": [
+          1000.0,
+          500.0
+        ],
+        "b": [
+          1000.0,
+          500.0
+        ],
+        "c": [
+          1000.0,
+          500.0
+        ]
+      },
+      "v_nom": 219.3931022920578,
+      "multiplier": 1.0
+    }
+  ],
+  "banks": [],
+  "observations": [
+    "Zf=0 es contacto franco. Las impedancias de fuente, línea y retorno limitan la corriente.",
+    "El retorno de tierra es concentrado y común, no un cálculo de instalación medida."
+  ],
+  "earth_return_z": [
+    0.1,
+    0.04
+  ],
+  "faults": [
+    {
+      "id": "f1",
+      "name": "Falla en barra 2",
+      "bus": 2,
+      "kind": "LLG",
+      "phases": "bc",
+      "enabled": true,
+      "z": [
+        0.0,
+        0.0
+      ]
+    }
+  ]
+}

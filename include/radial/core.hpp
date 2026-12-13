@@ -1,0 +1,66 @@
+#pragma once
+// Contrato del motor. No incluye Windows, dibujado ni componentes de interfaz.
+#include "json.hpp"
+#include <complex>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace radial {
+using Complex = std::complex<double>;
+using Json = nlohmann::json;
+
+struct NetworkError : std::runtime_error { using std::runtime_error::runtime_error; };
+struct Node {
+    std::string id;
+    int bus{};
+    std::string phase, kind, owner;
+};
+struct Branch {
+    std::string id, u, v, kind, owner, phase;
+    Complex z{};
+};
+struct Topology {
+    Json network;
+    std::map<std::string, Node> nodes;
+    std::vector<Branch> branches;
+    std::map<std::string, Complex> knownVoltages;
+};
+struct Diagnostics {
+    double conditionNumber{}, kclMax{}, kclRelative{}, powerError{}, powerRelative{};
+    double voltageDropMax{}, voltageDropRelative{}, matrixRelative{};
+};
+struct Solution {
+    Topology topology;
+    std::map<std::string, Complex> voltages, branchCurrents, branchPowers;
+    std::map<std::string, Complex> loadPowers, bankPowers, segmentPowers, faultPowers;
+    Complex sourcePower{}, idealSourcePower{}, sourceLossPower{}, earthPower{};
+    Diagnostics diagnostics;
+};
+struct Suggestion {
+    Json network, bank;
+    Solution before, after;
+    double capacitanceUf{}, requestedQ{}, actualQ{}, targetPf{}, achievedPf{};
+    std::string note;
+};
+
+// Pares [real,imag] y ángulos en grados. Todos los valores eléctricos son RMS.
+Complex pairComplex(const Json& pair);
+Complex polarDegrees(double magnitude, double degrees);
+double powerFactor(Complex power); // NaN sólo si |S|<1e-8 VA (FP no definido).
+std::vector<std::string> branchKeys(const Json& device);
+Json validateNetwork(const Json& input); // Devuelve copia normalizada, sin modificar input.
+Topology buildTopology(const Json& network);
+Solution solveNetwork(const Json& network);
+Suggestion suggestBank(const Json& network, int bus, const std::string& connection,
+                       double targetPf, const std::string& neutral = "bus");
+
+// Resultado intermedio del solucionador: A partir de la topología, sin vistas.
+struct NodalResult {
+    std::map<std::string, Complex> voltages, currents;
+    double conditionNumber{}, matrixRelative{};
+};
+NodalResult solveTopology(const Topology& topology);
+}

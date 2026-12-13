@@ -1,0 +1,129 @@
+{
+  "schema_version": 2,
+  "name": "5 · Desbalance y neutro finito",
+  "description": "Estrella desbalanceada de cuatro conductores con impedancia de neutro no nula. Valores didácticos, no datos medidos de una instalación.",
+  "source": {
+    "v_ll": 380.0,
+    "frequency_hz": 50.0,
+    "sequence": "abc",
+    "angle_deg": 0.0,
+    "unbalanced": false,
+    "phases": {
+      "a": {
+        "magnitude_v": 219.3931022920578,
+        "angle_deg": 0.0
+      },
+      "b": {
+        "magnitude_v": 219.3931022920578,
+        "angle_deg": -120.0
+      },
+      "c": {
+        "magnitude_v": 219.3931022920578,
+        "angle_deg": 120.0
+      }
+    },
+    "z": {
+      "a": [
+        0.0,
+        0.0
+      ],
+      "b": [
+        0.0,
+        0.0
+      ],
+      "c": [
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "conductors": 4,
+  "demand_multiplier": 1.0,
+  "segments": [
+    {
+      "id": "s1",
+      "name": "Tramo 1",
+      "from_bus": 0,
+      "to_bus": 1,
+      "length_km": 0.2,
+      "impedance_unit": "ohm",
+      "z": {
+        "a": [
+          0.12,
+          0.08
+        ],
+        "b": [
+          0.12,
+          0.08
+        ],
+        "c": [
+          0.12,
+          0.08
+        ]
+      },
+      "neutral_mode": "finite",
+      "neutral_z": [
+        0.3,
+        0.15
+      ]
+    }
+  ],
+  "loads": [
+    {
+      "id": "l1",
+      "name": "Y desbalanceada",
+      "bus": 1,
+      "kind": "Y",
+      "enabled": true,
+      "neutral": "bus",
+      "phases": "a",
+      "model": "Z",
+      "z": {
+        "a": [
+          8.0,
+          4.0
+        ],
+        "b": [
+          18.0,
+          8.0
+        ],
+        "c": [
+          30.0,
+          12.0
+        ]
+      },
+      "pq": {
+        "a": [
+          1000.0,
+          500.0
+        ],
+        "b": [
+          1000.0,
+          500.0
+        ],
+        "c": [
+          1000.0,
+          500.0
+        ]
+      },
+      "v_nom": 219.3931022920578,
+      "multiplier": 1.0,
+      "branch_multipliers": {
+        "a": 1.0,
+        "b": 1.0,
+        "c": 1.0
+      }
+    }
+  ],
+  "banks": [],
+  "observations": [
+    "El potencial del neutro receptor difiere del neutro de la fuente.",
+    "Compara neutro ideal, finito y abierto, sin alterar las impedancias de las cargas.",
+    "La caída fase-neutro incluye la caída de fase y el retorno por el neutro."
+  ],
+  "earth_return_z": [
+    0.0,
+    0.0
+  ],
+  "faults": []
+}
