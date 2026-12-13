@@ -14,7 +14,14 @@ Suggestion suggestBank(const Json& network, int bus, const std::string& connecti
     result.before = solveNetwork(network);
     result.network = result.before.topology.network;
     result.targetPf = targetPf;
-    if (bus < 0 || bus > static_cast<int>(result.network["segments"].size())) throw NetworkError("Barra de compensacion fuera de la red.");
+    double local=0;
+    if(result.network.contains("buses")){
+        for(auto& b:result.network["buses"]) if(b["id"]==bus)local=b["v_ll"];
+    }else{
+        if(bus==0)local=result.network["source"]["v_ll"];
+        for(auto& e:result.network["segments"])if(e["to_bus"]==bus)local=result.network["source"]["v_ll"];
+    }
+    if(!local)throw NetworkError("Barra inexistente.");
     auto s = result.before.sourcePower;
     result.requestedQ = std::max(0., s.imag() - std::max(0., s.real()) * std::tan(std::acos(targetPf)));
     result.achievedPf = powerFactor(s);
@@ -46,7 +53,7 @@ Suggestion suggestBank(const Json& network, int bus, const std::string& connecti
     for (int k = 2; ids.contains(id); ++k) id = "suggested" + std::to_string(k);
     result.bank = {{"id", id}, {"name", "Banco sugerido"}, {"bus", bus}, {"connection", connection},
                    {"neutral", neutral}, {"enabled", true}, {"mode", "uf"}, {"value", result.capacitanceUf},
-                   {"multiplier", 1.}, {"v_nom_ll", result.network["source"]["v_ll"]}};
+                   {"multiplier", 1.}, {"v_nom_ll", local}};
     result.network["banks"].push_back(result.bank);
     result.after = solveNetwork(result.network);
     result.actualQ = -result.after.bankPowers.at(id).imag();

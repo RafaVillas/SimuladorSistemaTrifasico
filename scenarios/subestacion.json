@@ -1,0 +1,199 @@
+{
+  "schema_version": 3,
+  "name": "Subestación · dos alimentadores",
+  "source": {
+    "v_ll": 12000,
+    "frequency_hz": 50
+  },
+  "buses": [
+    {
+      "id": 0,
+      "name": "Red externa",
+      "v_ll": 12000
+    },
+    {
+      "id": 1,
+      "name": "Patio MT",
+      "v_ll": 12000
+    },
+    {
+      "id": 10,
+      "name": "General BT",
+      "v_ll": 400
+    },
+    {
+      "id": 20,
+      "name": "Fuerza",
+      "v_ll": 400
+    },
+    {
+      "id": 30,
+      "name": "Servicios",
+      "v_ll": 400
+    }
+  ],
+  "segments": [
+    {
+      "id": "L1",
+      "name": "L1",
+      "from_bus": 0,
+      "to_bus": 1,
+      "length_km": 0.7,
+      "impedance_unit": "ohm/km",
+      "z": {
+        "a": [
+          0.26,
+          0.31
+        ],
+        "b": [
+          0.26,
+          0.31
+        ],
+        "c": [
+          0.26,
+          0.31
+        ]
+      },
+      "neutral_z": [
+        0.45,
+        0.11
+      ]
+    },
+    {
+      "id": "L2",
+      "name": "L2",
+      "from_bus": 10,
+      "to_bus": 20,
+      "length_km": 0.12,
+      "impedance_unit": "ohm/km",
+      "z": {
+        "a": [
+          0.22,
+          0.09
+        ],
+        "b": [
+          0.22,
+          0.09
+        ],
+        "c": [
+          0.22,
+          0.09
+        ]
+      },
+      "neutral_z": [
+        0.45,
+        0.11
+      ]
+    },
+    {
+      "id": "L3",
+      "name": "L3",
+      "from_bus": 10,
+      "to_bus": 30,
+      "length_km": 0.18,
+      "impedance_unit": "ohm/km",
+      "z": {
+        "a": [
+          0.34,
+          0.1
+        ],
+        "b": [
+          0.34,
+          0.1
+        ],
+        "c": [
+          0.34,
+          0.1
+        ]
+      },
+      "neutral_z": [
+        0.45,
+        0.11
+      ]
+    }
+  ],
+  "transformers": [
+    {
+      "id": "T1",
+      "name": "Subestación",
+      "from_bus": 1,
+      "to_bus": 10,
+      "group": "Dyn11",
+      "kva": 250,
+      "uk_pct": 5,
+      "pcu_w": 3150,
+      "p0_w": 520,
+      "i0_pct": 1.2,
+      "tap_pct": 0
+    }
+  ],
+  "loads": [
+    {
+      "id": "C1",
+      "name": "Taller",
+      "bus": 20,
+      "model": "CP",
+      "kind": "Y",
+      "pq": {
+        "a": [
+          18000,
+          6500
+        ],
+        "b": [
+          18000,
+          6500
+        ],
+        "c": [
+          18000,
+          6500
+        ]
+      }
+    },
+    {
+      "id": "C2",
+      "name": "Oficinas",
+      "bus": 30,
+      "model": "ZIP",
+      "kind": "Y",
+      "pq": {
+        "a": [
+          10500,
+          3200
+        ],
+        "b": [
+          10500,
+          3200
+        ],
+        "c": [
+          10500,
+          3200
+        ]
+      },
+      "zip_p": [
+        0.25,
+        0.25,
+        0.5
+      ],
+      "zip_q": [
+        0.6,
+        0.2,
+        0.2
+      ],
+      "branch_multipliers": {
+        "a": 1.2,
+        "b": 1,
+        "c": 0.8
+      }
+    }
+  ],
+  "banks": [
+    {
+      "id": "BC1",
+      "name": "Compensación",
+      "bus": 20,
+      "connection": "D",
+      "mode": "kvar",
+      "value": 12
+    }
+  ]
+}

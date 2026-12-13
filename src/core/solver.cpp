@@ -1,3 +1,4 @@
+#include <suitesparse/klu.h>
 #include "radial/core.hpp"
 #include <algorithm>
 #include <cmath>
@@ -7,69 +8,16 @@
 namespace radial {
 namespace {
 using Vector = std::vector<Complex>;
-using Matrix = std::vector<Vector>;
-double infinityNorm(const Vector& v) { double n = 0; for (auto x : v) n = std::max(n, std::abs(x)); return n; }
-double infinityNorm(const Matrix& a) {
-    double n = 0;
-    for (const auto& row : a) { double s = 0; for (auto x : row) s += std::abs(x); n = std::max(n, s); }
-    return n;
-}
-Vector product(const Matrix& a, const Vector& v) {
-    Vector r(v.size());
-    for (std::size_t i = 0; i < a.size(); ++i)
-        for (std::size_t j = 0; j < v.size(); ++j) r[i] += a[i][j] * v[j];
-    return r;
-}
-bool finite(Complex c) { return std::isfinite(c.real()) && std::isfinite(c.imag()); }
-
-// Doolittle con pivoteo parcial por magnitud compleja: PA=LU.
-// pivots[k] registra el intercambio aplicado en la etapa k, también al RHS.
-class PivotedLU {
-    Matrix lu;
-    std::vector<std::size_t> pivots;
-public:
-    explicit PivotedLU(const Matrix& a) : lu(a), pivots(a.size()) {
-        const double norm = infinityNorm(a);
-        if (!std::isfinite(norm) || norm == 0.) throw NetworkError("Matriz nodal nula o no finita.");
-        for (std::size_t k = 0; k < lu.size(); ++k) {
-            std::size_t p = k;
-            for (std::size_t i = k + 1; i < lu.size(); ++i)
-                if (std::abs(lu[i][k]) > std::abs(lu[p][k])) p = i;
-            if (std::abs(lu[p][k]) <= 1e-14 * norm)
-                throw NetworkError("Matriz singular o restriccion ideal incompatible/redundante. Revisa islas, fallas francas sobre fuentes ideales y caminos de impedancia cero.");
-            pivots[k] = p;
-            if (p != k) std::swap(lu[p], lu[k]);
-            for (std::size_t i = k + 1; i < lu.size(); ++i) {
-                lu[i][k] /= lu[k][k];
-                for (std::size_t j = k + 1; j < lu.size(); ++j) lu[i][j] -= lu[i][k] * lu[k][j];
-            }
-        }
-    }
-    Vector solve(Vector rhs) const {
-        const std::size_t n = lu.size();
-        for (std::size_t k = 0; k < n; ++k) if (pivots[k] != k) std::swap(rhs[pivots[k]], rhs[k]);
-        for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t j = 0; j < i; ++j) rhs[i] -= lu[i][j] * rhs[j];
-        for (std::size_t i = n; i-- > 0;) {
-            for (std::size_t j = i + 1; j < n; ++j) rhs[i] -= lu[i][j] * rhs[j];
-            rhs[i] /= lu[i][i];
-        }
-        return rhs;
-    }
-    double conditionInfinity(const Matrix& a) const {
-        // ||A^-1||inf sin formar la inversa para resolver el problema:
-        // cada columna se obtiene con LU*x=e_j; sólo se acumulan sumas por fila.
-        std::vector<double> rowSum(a.size());
-        for (std::size_t j = 0; j < a.size(); ++j) {
-            Vector unit(a.size()); unit[j] = 1.;
-            auto col = solve(unit);
-            for (std::size_t i = 0; i < a.size(); ++i) rowSum[i] += std::abs(col[i]);
-        }
-        return infinityNorm(a) * *std::max_element(rowSum.begin(), rowSum.end());
-    }
+using Sparse = std::vector<std::map<int,Complex>>;
+bool finite(Complex c){return std::isfinite(c.real())&&std::isfinite(c.imag());}
+struct Factor {
+    klu_common ctx{};
+    klu_symbolic* sym{};
+    klu_numeric* num{};
+    Factor(){klu_defaults(&ctx);}
+    ~Factor(){if(num)klu_z_free_numeric(&num,&ctx);if(sym)klu_free_symbolic(&sym,&ctx);}
 };
 }
-
 NodalResult solveTopology(const Topology& t) {
     std::map<std::string, std::vector<std::string>> adjacent;
     for (const auto& [id, node] : t.nodes) adjacent[id];
@@ -86,20 +34,23 @@ NodalResult solveTopology(const Topology& t) {
 
     std::map<std::string, std::size_t> index, idealIndex;
     for (const auto& [id, node] : t.nodes) if (!t.knownVoltages.contains(id)) index[id] = index.size();
-    for (const auto& b : t.branches) if (b.z == Complex{}) idealIndex[b.id] = index.size() + idealIndex.size();
-    const std::size_t count = index.size() + idealIndex.size();
-    if (count > 300) throw NetworkError("Se excede el limite de 300 incognitas de esta primera version densa.");
-    Matrix a(count, Vector(count));
+    std::map<std::string,std::pair<std::string,double>> links;
+    for(auto& c:t.couplings)links[c.secondary]={c.primary,-c.ratio};
+    for(auto& b:t.branches)if(b.z==Complex{}&&!links.contains(b.id))
+        idealIndex[b.id]=index.size()+idealIndex.size();
+    int count=int(index.size()+idealIndex.size());
+    Sparse a(count);
     Vector rhs(count);
     for (const auto& b : t.branches) {
         if (b.z == Complex{}) {
-            auto k = idealIndex.at(b.id);
+            auto [key,coef]=links.contains(b.id)?links.at(b.id):std::pair{b.id,1.};
+            auto k = idealIndex.at(key);
             for (const auto& [node, sign] : {std::pair{b.u, 1.}, std::pair{b.v, -1.}}) {
                 if (index.contains(node)) {
                     auto i = index.at(node);
-                    a[i][k] += sign;
-                    a[k][i] += sign; // No conjugación: restricción Vu-Vv=0.
-                } else rhs[k] -= sign * t.knownVoltages.at(node);
+                    a[i][k] += sign*coef;
+                    a[k][i] += sign*coef; // No conjugación: restricción Vu-Vv=0.
+                } else rhs[k] -= sign * coef * t.knownVoltages.at(node);
             }
         } else {
             Complex y = 1. / b.z;
@@ -117,41 +68,56 @@ NodalResult solveTopology(const Topology& t) {
     NodalResult out;
     out.conditionNumber = 1.;
     if (count) {
-        std::vector<double> scale(count);
-        Matrix equilibrated = a;
-        Vector scaledRhs = rhs;
-        for (std::size_t i = 0; i < count; ++i) {
-            double norm = 0;
-            for (auto v : a[i]) { if (!finite(v)) throw NetworkError("Matriz no finita."); norm = std::max(norm, std::abs(v)); }
-            if (norm == 0. || !finite(rhs[i])) throw NetworkError("Matriz singular: nodo aislado o restriccion ideal incompatible/redundante.");
-            scale[i] = 1 / std::sqrt(norm);
+        // Ensamblaje disperso en columnas para KLU complejo.
+        std::vector<int> ap(count+1),ai;
+        std::vector<double> ax;
+        Sparse cols(count);
+        for(int i=0;i<count;i++){
+            for(auto [j,v]:a[i])if(v!=Complex{})cols[j][i]=v;
         }
-        for (std::size_t i = 0; i < count; ++i) {
-            scaledRhs[i] *= scale[i];
-            for (std::size_t j = 0; j < count; ++j) equilibrated[i][j] *= scale[i] * scale[j];
+        for(int j=0;j<count;j++){
+            for(auto [i,v]:cols[j]){
+                if(!finite(v))throw NetworkError("Matriz no finita.");
+                ai.push_back(i); ax.push_back(v.real());ax.push_back(v.imag());
+            }
+            ap[j+1]=int(ai.size());
         }
-        PivotedLU lu(equilibrated);
-        out.conditionNumber = lu.conditionInfinity(equilibrated);
-        if (!std::isfinite(out.conditionNumber) || out.conditionNumber > 1e13)
-            throw NetworkError("Matriz mal condicionada (kappa_inf>1e13). Revisa cortocircuitos ideales, resonancias y escalas.");
-        auto scaled = lu.solve(scaledRhs);
-        // Un paso de refinamiento sobre el sistema equilibrado reduce cancelación.
-        auto residual = product(equilibrated, scaled);
-        for (std::size_t i = 0; i < count; ++i) residual[i] = scaledRhs[i] - residual[i];
-        auto correction = lu.solve(residual);
-        for (std::size_t i = 0; i < count; ++i) answer[i] = scale[i] * (scaled[i] + correction[i]);
-        auto check = product(a, answer);
-        for (std::size_t i = 0; i < count; ++i) {
-            if (!finite(answer[i])) throw NetworkError("La solucion contiene valores no finitos.");
-            check[i] -= rhs[i];
+        Factor f;
+        f.sym=klu_analyze(count,ap.data(),ai.data(),&f.ctx);
+        if(f.sym)f.num=klu_z_factor(ap.data(),ai.data(),ax.data(),f.sym,&f.ctx);
+        if(!f.num)throw NetworkError("Matriz singular. Revise neutros, islas y restricciones ideales incompatibles.");
+        if(!klu_z_condest(ap.data(),ax.data(),f.sym,f.num,&f.ctx)||!std::isfinite(f.ctx.condest)||f.ctx.condest>1e13)
+            throw NetworkError("Matriz mal condicionada. Revise las impedancias y restricciones ideales.");
+        out.conditionNumber=f.ctx.condest;
+        auto solve=[&](Vector v){
+            if(!klu_z_solve(f.sym,f.num,count,1,reinterpret_cast<double*>(v.data()),&f.ctx))
+                throw NetworkError("Fallo de resolución dispersa.");
+            return v;
+        };
+        auto residual=[&](){
+            Vector e=rhs;
+            double err=0,base=1;
+            for(int i=0;i<count;i++){
+                double row=std::abs(rhs[i]);
+                for(auto [j,v]:a[i]){e[i]-=v*answer[j];row+=std::abs(v*answer[j]);}
+                err=std::max(err,std::abs(e[i]));base=std::max(base,row);
+            }
+            out.matrixRelative=err/base;
+            return e;
+        };
+        answer=solve(rhs);
+        auto dx=solve(residual());
+        for(int i=0;i<count;i++){
+            answer[i]+=dx[i];
+            if(!finite(answer[i]))throw NetworkError("Solución no finita.");
         }
-        out.matrixRelative = infinityNorm(check) / std::max({1., infinityNorm(a) * infinityNorm(answer), infinityNorm(rhs)});
-        if (out.matrixRelative > 1e-10) throw NetworkError("Residual nodal superior a la tolerancia 1e-10.");
+        residual();
+        if(out.matrixRelative>1e-10)throw NetworkError("Residual excesivo en la matriz nodal.");
     }
     out.voltages = t.knownVoltages;
     for (const auto& [node, i] : index) out.voltages[node] = answer[i];
     for (const auto& b : t.branches)
-        out.currents[b.id] = b.z == Complex{} ? answer[idealIndex.at(b.id)] : (out.voltages.at(b.u) - out.voltages.at(b.v)) / b.z;
+        out.currents[b.id] = links.contains(b.id)?links.at(b.id).second*answer[idealIndex.at(links.at(b.id).first)] : b.z == Complex{} ? answer[idealIndex.at(b.id)] : (out.voltages.at(b.u) - out.voltages.at(b.v)) / b.z;
     return out;
 }
 }

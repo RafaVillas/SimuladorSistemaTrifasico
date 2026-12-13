@@ -22,7 +22,19 @@ struct Branch {
     std::string id, u, v, kind, owner, phase;
     Complex z{};
 };
+struct Coupling {
+    std::string primary,secondary;
+    double ratio;
+};
+struct VoltageLoad {
+    size_t branch;
+    Complex nominal;
+    double volts;
+    std::vector<double> p,q;
+};
 struct Topology {
+    std::vector<Coupling> couplings;
+    std::vector<VoltageLoad> nonlinear;
     Json network;
     std::map<std::string, Node> nodes;
     std::vector<Branch> branches;
@@ -36,6 +48,8 @@ struct Solution {
     Topology topology;
     std::map<std::string, Complex> voltages, branchCurrents, branchPowers;
     std::map<std::string, Complex> loadPowers, bankPowers, segmentPowers, faultPowers;
+    std::map<std::string,Complex> transformerLosses, transformerOutput;
+    int iterations{};
     Complex sourcePower{}, idealSourcePower{}, sourceLossPower{}, earthPower{};
     Diagnostics diagnostics;
 };

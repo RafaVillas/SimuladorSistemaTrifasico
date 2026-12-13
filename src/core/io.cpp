@@ -30,7 +30,7 @@ Json loadNetwork(const std::filesystem::path& path) {
     if (!file) throw NetworkError("No se pudo abrir el archivo de red.");
     std::error_code error;
     const auto size = std::filesystem::file_size(path, error);
-    if (!error && size > 2'000'000) throw NetworkError("La configuración JSON supera 2 MB.");
+    if (!error && size > 32'000'000) throw NetworkError("La configuración JSON supera 32 MB.");
     try {
         Json input = Json::parse(file);
         return validateNetwork(input);
@@ -76,6 +76,11 @@ Json solutionJson(const Solution& s) {
                     {"kcl_relative", d.kclRelative}, {"power_error_va", d.powerError},
                     {"power_relative", d.powerRelative}, {"voltage_drop_max_v", d.voltageDropMax},
                     {"voltage_drop_relative", d.voltageDropRelative}, {"matrix_relative", d.matrixRelative}}}};
+    result["schema_version"]=s.topology.network.at("schema_version");
+    result["transformer_losses"]=complexMap(s.transformerLosses);
+    result["transformer_output"]=complexMap(s.transformerOutput);
+    result["iterations"]=s.iterations;
+    if(s.topology.network.contains("buses"))result["buses"]=s.topology.network["buses"];
     const double fp = powerFactor(s.sourcePower);
     result["source_power_factor"] = std::isfinite(fp) ? Json(fp) : Json(nullptr);
     return result;

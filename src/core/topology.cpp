@@ -53,6 +53,39 @@ Topology buildTopology(const Json& input) {
             branch("line:" + id + ":n", busNode(from, "n"), busNode(to, "n"), z, "line", id, "n");
         }
     }
+    // Modelo por bobinas: fuga en serie, excitación en paralelo y
+    // dos puertos ideales acoplados. La relación corresponde a cada bobina.
+    std::map<int,double> rated;
+    if(n.contains("buses"))for(const auto& b:n["buses"])rated[b["id"]]=b["v_ll"];
+    for(const auto& tx:n["transformers"]){
+        int h=tx["from_bus"], l=tx["to_bus"];
+        std::string id=tx["id"],group=tx["group"],prefix="tx:"+id+":";
+        bool delta=group!="YNyn0";
+        double vh=rated.at(h)/(delta?1.:std::sqrt(3.)), vl=rated.at(l)/std::sqrt(3.);
+        double ratio=vh/vl*(1.+tx["tap_pct"].get<double>()/100.);
+        double sn=tx["kva"].get<double>()*1000.;
+        double r=tx["pcu_w"].get<double>()/sn, z=tx["uk_pct"].get<double>()/100.;
+        double g=tx["p0_w"].get<double>()/sn, y=tx["i0_pct"].get<double>()/100.;
+        double base=3.*vh*vh/sn;
+        Complex leakage=base*Complex(r,std::sqrt(std::max(0.,z*z-r*r)));
+        Complex magnet=Complex(g,-std::sqrt(std::max(0.,y*y-g*g)))/base;
+        auto neutral=busNode(l,"n");
+        branch(prefix+"neutral",neutral,"0:n",Complex(tx["ground_ohm"].get<double>(),0),"tx_ground",id,"n");
+        for(int k=0;k<3;k++){
+            std::string phase(1,"abc"[k]),other(1,"abc"[(k+(group=="Dyn1"?2:1))%3]);
+            auto u=busNode(h,phase), v=busNode(h,delta?other:"n");
+            if(magnet!=Complex{}) branch(prefix+"mag:"+phase,u,v,1./magnet,"tx_mag",id,phase);
+            if(leakage!=Complex{}){
+                auto x=addNode(prefix+"coil:"+phase,h,phase,"coil",id);
+                branch(prefix+"leak:"+phase,u,x,leakage,"tx_leak",id,phase);
+                u=x;
+            }
+            auto a=prefix+"h:"+phase,b=prefix+"l:"+phase;
+            branch(a,u,v,{},"tx_h",id,phase);
+            branch(b,busNode(l,phase),neutral,{},"tx_l",id,phase);
+            t.couplings.push_back({a,b,ratio});
+        }
+    }
     auto endpoints = [&](const Json& d, const std::string& key, const std::string& category) {
         int bus = d["bus"];
         std::string id = d["id"], connection = d.value("kind", d.value("connection", std::string{}));
@@ -80,6 +113,12 @@ Topology buildTopology(const Json& input) {
             }
             auto [u, v] = endpoints(d, key, "load");
             branch("load:" + id + ":" + key, u, v, base / m, "load", id, key);
+            if(d["model"]=="I"||d["model"]=="CP"||d["model"]=="ZIP"){
+                std::vector<double> weights=d["model"]=="I"?std::vector<double>{0,1,0}:std::vector<double>{0,0,1};
+                auto q=weights;
+                if(d["model"]=="ZIP"){weights=d["zip_p"].get<std::vector<double>>();q=d["zip_q"].get<std::vector<double>>();}
+                t.nonlinear.push_back({t.branches.size()-1,pairComplex(d["pq"][key])*m,d["v_nom"],weights,q});
+            }
         }
     }
     double omega = 2 * std::numbers::pi * source["frequency_hz"].get<double>();

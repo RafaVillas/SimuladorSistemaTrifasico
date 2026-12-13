@@ -75,8 +75,9 @@ Json validateNetwork(const Json& input) {
         if (!input.is_object()) throw NetworkError("La red debe ser un objeto JSON.");
         Json n = input;
         auto version = n.value("schema_version", 1);
-        if (version != 1 && version != 2) throw NetworkError("Se admiten formatos de red 1 y 2.");
-        n["schema_version"] = 2;
+        if (version != 1 && version != 2 && version != 3) throw NetworkError("Se admiten formatos de red 1, 2 y 3.");
+        bool explicitBuses=n.contains("buses");
+        n["schema_version"] = explicitBuses ? 3 : 2;
         text(n, "name", "Red trifasica");
         text(n, "description", "Ejemplo didactico de impedancias constantes.");
         if (!n.contains("source") || !n["source"].is_object()) throw NetworkError("Falta la fuente.");
@@ -117,18 +118,40 @@ Json validateNetwork(const Json& input) {
         defaultNumber(n, "demand_multiplier", 1, 0);
         if (!n.contains("earth_return_z")) n["earth_return_z"] = {0., 0.};
         passivePair(n["earth_return_z"], "Retorno de tierra");
-        if (!n.contains("segments") || !n["segments"].is_array() || n["segments"].empty() || n["segments"].size() > 5)
-            throw NetworkError("La cadena debe tener de uno a cinco tramos.");
+        if (!n.contains("segments")) n["segments"]=Json::array();
+        if (!n.contains("transformers")) n["transformers"]=Json::array();
+        if (!n["segments"].is_array() || !n["transformers"].is_array()) throw NetworkError("Se requieren listas de líneas y transformadores.");
+        if(!explicitBuses && (!n["transformers"].empty() || n["segments"].empty() || version==3))
+            throw NetworkError("Declare las barras de la red.");
+        std::map<int,double> volts;
+        std::map<int,int> parent;
         std::set<std::string> seen;
-        int index = 0;
+        auto busId=[](const Json& v)->int{
+            if(!v.is_number_integer() || v<0 || v>1000000000) throw NetworkError("Número de barra inválido.");
+            return v.get<int>();
+        };
+        if(explicitBuses){
+            if(!n["buses"].is_array()) throw NetworkError("Lista de barras inválida.");
+            for(auto& b:n["buses"]){
+                int k=busId(b.at("id"));
+                text(b,"name","Barra "+std::to_string(k));
+                if(!volts.emplace(k,number(b.at("v_ll"),"Tensión nominal de barra",0,true)).second)
+                    throw NetworkError("Barra repetida B"+std::to_string(k));
+            }
+            if(!volts.contains(0)) throw NetworkError("Falta la barra de origen B0.");
+        }else{
+            volts[0]=s["v_ll"];
+            for(auto& e:n["segments"])volts[busId(e.at("to_bus"))]=s["v_ll"];
+        }
+        auto connect=[&](Json& e,bool transformer){
+            int a=busId(e.at("from_bus")), b=busId(e.at("to_bus"));
+            if(!volts.contains(a)||!volts.contains(b)) throw NetworkError("Extremo de línea o transformador inexistente.");
+            if(b==0||a==b||!parent.emplace(b,a).second) throw NetworkError("Cada barra requiere una sola alimentación radial desde B0.");
+            if(!transformer && volts.at(a)!=volts.at(b)) throw NetworkError("Use un transformador para cambiar el nivel de tensión.");
+        };
         for (auto& segment : n["segments"]) {
-            if (!segment.is_object()) throw NetworkError("Tramo invalido.");
             auto id = identifier(segment, seen);
-            if (!segment.contains("from_bus") || !segment["from_bus"].is_number_integer()
-                || !segment.contains("to_bus") || !segment["to_bus"].is_number_integer()
-                || segment["from_bus"] != index || segment["to_bus"] != index + 1)
-                throw NetworkError("Se requiere cadena consecutiva 0->1->...->N.");
-            ++index;
+            connect(segment,false);
             text(segment, "name", id);
             defaultNumber(segment, "length_km", .1, 0, true);
             text(segment, "impedance_unit", "ohm");
@@ -144,6 +167,34 @@ Json validateNetwork(const Json& input) {
             if (!segment.contains("neutral_z")) segment["neutral_z"] = {0., 0.};
             passivePair(segment["neutral_z"], "Impedancia de neutro");
         }
+        for(auto& t:n["transformers"]){
+            auto id=identifier(t,seen);
+            text(t,"name",id);
+            connect(t,true);
+            text(t,"group","Dyn11");
+            if(t["group"]!="Dyn11" && t["group"]!="Dyn1" && t["group"]!="YNyn0")
+                throw NetworkError(id+": grupo no admitido.");
+            defaultNumber(t,"kva",500,0,true);
+            defaultNumber(t,"uk_pct",5,0);
+            defaultNumber(t,"pcu_w",0,0);
+            defaultNumber(t,"p0_w",0,0);
+            defaultNumber(t,"i0_pct",0,0);
+            defaultNumber(t,"tap_pct",0,-100,true);
+            defaultNumber(t,"ground_ohm",0,0);
+            double sn=t["kva"].get<double>()*1000.;
+            if(t["pcu_w"].get<double>()>sn*t["uk_pct"].get<double>()/100. ||
+               t["p0_w"].get<double>()>sn*t["i0_pct"].get<double>()/100.)
+                throw NetworkError(id+": ensayos incompatibles. Compruebe Pcc, uk, P0 e I0.");
+        }
+        std::set<int> reached{0};
+        for(auto [bus,v]:volts){
+            std::set<int> path;
+            for(int k=bus;!reached.contains(k);k=parent.at(k)){
+                if(!path.insert(k).second || !parent.contains(k))
+                    throw NetworkError("Ciclo o barra sin alimentación en B"+std::to_string(k));
+            }
+            reached.insert(path.begin(),path.end());
+        }
         for (auto category : {"loads", "banks", "faults"}) {
             if (!n.contains(category)) n[category] = Json::array();
             if (!n[category].is_array()) throw NetworkError(std::string(category) + ": se requiere una lista.");
@@ -152,7 +203,7 @@ Json validateNetwork(const Json& input) {
                 if (!d.is_object()) throw NetworkError("Dispositivo invalido.");
                 auto id = identifier(d, seen);
                 text(d, "name", id);
-                if (!d.contains("bus") || !d["bus"].is_number_integer() || d["bus"].get<int>() < 0 || d["bus"].get<int>() > index)
+                if (!d.contains("bus") || !d["bus"].is_number_integer() || !volts.contains(busId(d["bus"])))
                     throw NetworkError(id + ": barra fuera del alimentador.");
                 boolean(d, "enabled", true, id);
                 defaultNumber(d, "multiplier", 1, 0);
@@ -160,7 +211,15 @@ Json validateNetwork(const Json& input) {
                     text(d, "kind", "Y"); text(d, "model", "Z"); text(d, "neutral", "bus");
                     text(d, "phases", d["kind"] == "LN" ? "a" : "ab");
                     auto keys = branchKeys(d);
-                    if (d["model"] != "Z" && d["model"] != "PQ") throw NetworkError(id + ": modelo debe ser Z o PQ nominal equivalente a Z.");
+                    auto m=d["model"].get<std::string>();
+                    if(m!="Z" && m!="PQ" && m!="CP" && m!="I" && m!="ZIP") throw NetworkError(id+": modelo desconocido.");
+                    if(m=="ZIP"){
+                        for(auto key:{"zip_p","zip_q"}){
+                            const auto& f=d.at(key);
+                            if(!f.is_array()||f.size()!=3||std::abs(number(f[0],key,0)+number(f[1],key,0)+number(f[2],key,0)-1)>1e-9)
+                                throw NetworkError(id+": los pesos Z, I y P deben sumar 1.");
+                        }
+                    }
                     if (d["neutral"] != "bus" && d["neutral"] != "floating") throw NetworkError(id + ": conexion de neutro invalida.");
                     object(d, "branch_multipliers"); object(d, "z"); object(d, "pq");
                     for (const auto& key : keys) {
@@ -171,16 +230,17 @@ Json validateNetwork(const Json& input) {
                         passivePair(d[field][key], id);
                         if (d["model"] == "Z" && pairComplex(d[field][key]) == Complex{}) throw NetworkError(id + ": Z=0 es una falla, no una carga; usa el menu de fallas.");
                     }
-                    if (d["model"] == "PQ") {
+                    if (d["model"] != "Z") {
+                        if (!d.contains("v_nom") && m!="PQ") d["v_nom"]=volts.at(d["bus"])/(d["kind"]=="Y"||d["kind"]=="LN"?std::sqrt(3.):1.);
                         if (!d.contains("v_nom")) throw NetworkError(id + ": falta tension nominal por rama.");
                         d["v_nom"] = number(d["v_nom"], "Tension nominal por rama", 0, true);
-                    } else if (!d.contains("v_nom")) d["v_nom"] = s["v_ll"].get<double>() / (d["kind"] == "Y" || d["kind"] == "LN" ? std::sqrt(3.) : 1.);
+                    } else if (!d.contains("v_nom")) d["v_nom"] = volts.at(d["bus"]) / (d["kind"] == "Y" || d["kind"] == "LN" ? std::sqrt(3.) : 1.);
                 } else if (std::string(category) == "banks") {
                     text(d, "connection", "Y"); text(d, "neutral", "bus"); text(d, "mode", "uf");
                     if (d["connection"] != "Y" && d["connection"] != "D") throw NetworkError(id + ": banco debe ser Y o D.");
                     if (d["neutral"] != "bus" && d["neutral"] != "floating") throw NetworkError(id + ": neutro de banco invalido.");
                     if (d["mode"] != "uf" && d["mode"] != "kvar") throw NetworkError(id + ": banco debe ingresarse en uf o kvar.");
-                    defaultNumber(d, "value", 0, 0); defaultNumber(d, "v_nom_ll", s["v_ll"].get<double>(), 0, true);
+                    defaultNumber(d, "value", 0, 0); defaultNumber(d, "v_nom_ll", volts.at(d["bus"]), 0, true);
                 } else {
                     text(d, "kind", "LG"); text(d, "phases", "a");
                     if (!d.contains("z")) d["z"] = {0., 0.};

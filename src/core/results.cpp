@@ -6,7 +6,29 @@ namespace radial {
 Solution solveNetwork(const Json& network) {
     Solution s;
     s.topology = buildTopology(network);
-    auto nodal = solveTopology(s.topology);
+    // Iteración de admitancias equivalentes. Se verifica con la tensión
+    // obtenida en los bornes reales de cada rama, incluido el neutro local.
+    NodalResult nodal;
+    for(;;){
+        nodal=solveTopology(s.topology);
+        ++s.iterations;
+        double residual=0;
+        std::vector<Complex> updates;
+        for(const auto& load:s.topology.nonlinear){
+            const auto& b=s.topology.branches[load.branch];
+            auto u=nodal.voltages.at(b.u)-nodal.voltages.at(b.v);
+            double v=std::abs(u)/load.volts;
+            if(v<1e-5)throw NetworkError(b.id+": tensión insuficiente para I/PQ/ZIP.");
+            auto f=[v](const auto& k){return k[0]*v*v+k[1]*v+k[2];};
+            Complex target(load.nominal.real()*f(load.p),load.nominal.imag()*f(load.q));
+            Complex actual=u*std::conj(nodal.currents.at(b.id));
+            residual=std::max(residual,std::abs(actual-target)/std::max(1.,std::abs(target)));
+            updates.push_back(1./(.35/b.z+.65*std::conj(target)/std::norm(u)));
+        }
+        if(residual<1e-9)break;
+        if(s.iterations>=100)throw NetworkError("No convergió la carga I/PQ/ZIP en 100 iteraciones. Revise demanda y tensión.");
+        for(size_t k=0;k<updates.size();++k)s.topology.branches[s.topology.nonlinear[k].branch].z=updates[k];
+    }
     s.voltages = std::move(nodal.voltages);
     s.branchCurrents = std::move(nodal.currents);
     s.diagnostics.conditionNumber = nodal.conditionNumber;
@@ -28,13 +50,15 @@ Solution solveNetwork(const Json& network) {
         s.branchPowers[b.id] = power;
         outgoing[b.u] += i; outgoing[b.v] -= i;
         totalPower += power; sumMagnitudes += std::abs(power); maxI = std::max(maxI, std::abs(i));
-        s.diagnostics.voltageDropMax = std::max(s.diagnostics.voltageDropMax, std::abs(u - b.z * i));
+        if(b.kind!="tx_h"&&b.kind!="tx_l") s.diagnostics.voltageDropMax = std::max(s.diagnostics.voltageDropMax, std::abs(u - b.z * i));
         if (b.kind == "source") s.sourceLossPower += power;
         else {
             networkOutgoing[b.u] += i; networkOutgoing[b.v] -= i;
             networkPower += power;
             networkMagnitudes += std::abs(power);
         }
+        if(b.kind.starts_with("tx_"))s.transformerLosses[b.owner]+=power;
+        if(b.kind=="tx_l")s.transformerOutput[b.owner]-=power;
         if (b.kind == "load") s.loadPowers[b.owner] += power;
         else if (b.kind == "bank") s.bankPowers[b.owner] += power;
         else if (b.kind == "line") s.segmentPowers[b.owner] += power;
