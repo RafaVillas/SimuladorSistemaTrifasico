@@ -40,7 +40,7 @@ struct Window : QMainWindow {
     diagnosis::Index index;
     diagnosis::Limits limits;
     QComboBox *phaseBox=new QComboBox;
-    QPushButton *diagnose=new QPushButton, *worst=new QPushButton, *heaviest=new QPushButton;
+    QPushButton *diagnose=new QPushButton, *worst=new QPushButton, *heaviest=new QPushButton, *neutralPeak=new QPushButton;
     bool busy=false;
     int phaseMode() const { return phaseBox->currentIndex(); }
     void refreshIndicators() {
@@ -87,12 +87,20 @@ struct Window : QMainWindow {
             heaviest->setText("I máx.  "+i.key.section('/',1)+"  "+i.label(0,true));
             heaviest->setToolTip("Mayor corriente de fase de líneas y secundarios, en A. No equivale a mayor utilización.");
         }
-        diagnose->setText("Diagnóstico   "+S::number(total)+" avisos"+
-            (hidden ? " · "+S::number(hidden)+" ocultos" : S{}));
+        neutralPeak->setVisible(!index.maxNeutral.isEmpty());
+        if (!index.maxNeutral.isEmpty()) {
+            const auto &point=index.points.constFind(index.maxNeutral).value();
+            neutralPeak->setText("IN máx.  "+point.key.section('/',1)+"  "+fmt(*point.neutral,1)+" A");
+            neutralPeak->setToolTip("Centrar la línea con mayor corriente de neutro.");
+        }
+        diagnose->setText("Diagnóstico   "+S::number(total)+(total==1?" alerta":" alertas")+
+            (hidden ? " · "+S::number(hidden)+(hidden==1?" oculta":" ocultas") : S{})+
+            (index.missing ? " · "+S::number(index.missing)+" sin límite" : S{}));
         diagnose->setToolTip(S::number(index.missing)+" líneas sin todos los límites de corriente.\n"
                              "Toda la red · Ctrl+K para buscar, ordenar y ajustar umbrales.");
         diagnose->setStyleSheet(total ? "background:#ffe3d8;color:#922e17;font-weight:bold;"
-                                      : "background:#006f67;color:white;font-weight:bold;");
+                                      : index.missing ? "background:#fff1cd;color:#714907;font-weight:bold;"
+                                                      : "background:#006f67;color:white;font-weight:bold;");
     }
     void openIssues() {
         auto key=diagnosis::browse(this,index,limits,map->membership,map->hidden);
@@ -374,10 +382,9 @@ struct Window : QMainWindow {
             double bx = x[k], y = heights[depth[k]];
             int b = bus["id"];
             auto c = tint(k);
-            double v = std::abs(ll(b));
-            S value = layer == 1 ? unit(bus["v_ll"]) : fmt(v / bus["v_ll"].get<double>(), 3);
+            S value = layer == 1 ? unit(bus["v_ll"]) : index.points.constFind(k)->label(phaseMode(),true);
             if (layer == 2 || layer == 3)
-                value = unit(v);
+                value = "AB "+unit(std::abs(ll(b)));
             map->place(k, id(b), value, c, 0, true, {bx, y}, tip(k));
             auto loads = devices.value(k);
             double splitY = heights[depth[k] + 1] - 78;
@@ -447,7 +454,7 @@ struct Window : QMainWindow {
                     auto z = tx ? sol.transformerLosses.at(code) : sol.segmentPowers.at(code);
                     note = fmt(z.real(), 0) + " W";
                 } else if (!layer && !tx)
-                    note = fmt(std::abs(sol.branchCurrents.at("line:" + code + ":a")), 1) + " A";
+                    note = index.points.constFind(link)->label(phaseMode(),true);
                 map->place(link, str(code), note, col, tx ? 2 : 1, true, {px, h - 39}, tip(link));
             }
         }
@@ -977,9 +984,9 @@ struct Window : QMainWindow {
                 auto key = c == "buses" ? Key{} : o["id"].get<Key>();
                 if (c == "buses") {
                     int b = o["id"];
-                    double v = std::abs(ll(b)), vn = nominal.at(b);
+                    double vn = nominal.at(b);
                     name = id(b) + "  " + name;
-                    note = unit(v) + "   ·   " + fmt(v / vn, 3) + " pu";
+                    note = !layer ? index.points.constFind(k)->label(phaseMode(),false) : "AB "+unit(std::abs(ll(b)));
                     if (layer == 1)
                         note = "Nominal   " + unit(vn);
                     col = vn >= 1000 ? blue : teal;
@@ -989,8 +996,7 @@ struct Window : QMainWindow {
                     parents[root(end)] = k;
                     if (c == "segments") {
                         name = str(key);
-                        auto current = std::abs(sol.branchCurrents.at("line:" + key + ":a"));
-                        note = fmt(current) + " A|" + fmt(o["length_km"], 3) + " km";
+                        note = index.points.constFind(k)->label(phaseMode(),false) + "|" + fmt(o["length_km"], 3) + " km";
                         if (layer == 1)
                             note = id(start) + " → " + id(end) + "|" + unit(nominal.at(start));
                         if (layer == 2) {
@@ -1309,13 +1315,14 @@ struct Window : QMainWindow {
     }
     void results() {
         QDialog d(this);
-        d.resize(940, 570);
-        d.setWindowTitle("Barras · tensiones RMS entre líneas");
+        d.resize(1180, 570);
+        d.setWindowTitle("Barras · tensiones RMS y fase de menor tensión");
         auto l = new QVBoxLayout(&d);
-        auto table = new QTableWidget(n["buses"].size(), 8);
+        auto table = new QTableWidget(n["buses"].size(), 13);
+        table->setObjectName("busResults");
         l->addWidget(table);
         table->setHorizontalHeaderLabels(
-            {"Barra", "Nombre", "Base LL (V)", "AB (V)", "BC (V)", "CA (V)", "AB (pu)", "Mín. (pu)"});
+            {"Barra", "Nombre", "Base LL (V)", "AB (V)", "BC (V)", "CA (V)", "AN (V)", "BN (V)", "CN (V)", "AB (pu)", "Mín. LL pu", "Mín. pu", "Par mín."});
         table->setEditTriggers(QAbstractItemView::NoEditTriggers);
         table->setSelectionBehavior(QAbstractItemView::SelectRows);
         table->verticalHeader()->hide();
@@ -1327,22 +1334,36 @@ struct Window : QMainWindow {
             table->setItem(i, 0, new QTableWidgetItem(id(k)));
             table->setItem(i, 1, new QTableWidgetItem(txt(b, "name")));
             int j = 2;
-            for (double a : {v, x, y, z, x / v, std::min({x, y, z}) / v}) {
-                auto it = new QTableWidgetItem;
-                it->setData(Qt::DisplayRole, std::round(a * 10000) / 10000.);
-                table->setItem(i, j++, it);
+            const auto &p=index.points.constFind("buses/"+id(k)).value();
+            auto numeric=[&](double a) {
+                auto it=new QTableWidgetItem;
+                it->setData(Qt::DisplayRole,std::round(a*10000)/10000.);
+                table->setItem(i,j++,it);
+            };
+            for (double a:{v,x,y,z}) numeric(a);
+            for (int phase=0;phase<3;++phase) {
+                if (p.v[phase]) numeric(*p.v[phase]*v/std::sqrt(3.));
+                else table->setItem(i,j++,new QTableWidgetItem("—"));
+            }
+            numeric(x/v);
+            numeric(std::min({x,y,z})/v);
+            numeric(*p.v[p.low]);
+            table->setItem(i,j,new QTableWidgetItem(diagnosis::channel(p.low)));
+            if (*p.v[p.low]<limits.low-1e-9) {
+                table->item(i,j-1)->setForeground(red);
+                table->item(i,j)->setForeground(red);
             }
             ++i;
         }
         table->setSortingEnabled(true);
+        table->sortItems(11,Qt::AscendingOrder);
+        table->horizontalHeader()->setMinimumSectionSize(83);
         table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         connect(table, &QTableWidget::cellDoubleClicked, &d, [&](int i, int) {
-            choose("buses/" + table->item(i, 0)->text());
-            canvas->resetTransform();
-            locate(selected);
+            locate("buses/" + table->item(i, 0)->text());
             d.accept();
         });
-        l->addWidget(new QLabel("Doble clic para centrar una barra en el diagrama."));
+        l->addWidget(new QLabel("Mín. pu considera todas las tensiones disponibles. El guion indica ausencia de neutro local. Doble clic para centrar."));
         d.exec();
     }
     void raw() {
@@ -1427,6 +1448,7 @@ struct Window : QMainWindow {
         metrics->setMinimumHeight(40);
         metrics->setStyleSheet("background:#dff3ed;color:#14534b; font-weight:600;");
         metrics->setMinimumWidth(0);
+        metrics->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         metrics->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
         metrics->setTextFormat(Qt::PlainText);
         auto strip=new QWidget;
@@ -1437,10 +1459,12 @@ struct Window : QMainWindow {
         bar->addWidget(metrics,1);
         bar->addWidget(worst);
         bar->addWidget(heaviest);
+        bar->addWidget(neutralPeak);
         bar->addWidget(diagnose);
         l->addWidget(strip);
         connect(worst,&QPushButton::clicked,this,[this]{locate(index.lowest);});
         connect(heaviest,&QPushButton::clicked,this,[this]{locate(index.peak);});
+        connect(neutralPeak,&QPushButton::clicked,this,[this]{locate(index.maxNeutral);});
         connect(diagnose,&QPushButton::clicked,this,[this]{openIssues();});
         auto issuesKey=new QShortcut(QKeySequence("Ctrl+K"),this);
         connect(issuesKey,&QShortcut::activated,this,[this]{openIssues();});

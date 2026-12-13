@@ -7,7 +7,7 @@ using S = QString;
 using Key = std::string;
 inline S str(const Key &s) { return S::fromStdString(s); }
 inline S txt(const Json &j, const Key &k) { return str(j.at(k).get<Key>()); }
-inline S fmt(double x, int p = 1) { return S::number(x, 'f', p); }
+inline S fmt(double x, int p = 1) { return S::number(std::abs(x)<0.5*std::pow(10.,-p) ? 0. : x, 'f', p); }
 inline S id(int b) { return "B" + S::number(b); }
 inline S uid(const Key &c, const Json &o) {
     return str(c) + "/" + (c == "buses" ? id(o.at("id")) : txt(o, "id"));

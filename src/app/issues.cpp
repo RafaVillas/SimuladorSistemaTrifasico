@@ -50,7 +50,10 @@ public:
         if(role==Qt::ForegroundRole && j==2 && r.alert) return QColor("#ad3032");
         if(role==Qt::TextAlignmentRole && j>=3) return int(Qt::AlignRight|Qt::AlignVCenter);
         if(role!=Qt::DisplayRole && role!=Qt::UserRole) return {};
-        if(j==0) return p.key.section('/',1)+"  "+p.name;
+        if(j==0) {
+            auto id=p.key.section('/',1);
+            return id==p.name?id:id+"  "+p.name;
+        }
         if(j==1) return r.location;
         if(j==2) {
             if(role==Qt::UserRole) return r.alert?2:p.missing?1:0;
@@ -150,12 +153,13 @@ QString browse(QWidget *owner,const Index &info,Limits &limits,const QMap<QStrin
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
     table->verticalHeader()->hide();
+    table->verticalHeader()->setDefaultSectionSize(45);
     table->horizontalHeader()->setStretchLastSection(true);
     table->setStyleSheet("QTableView{border:1px solid #d6e0e8;gridline-color:#e2eaf0;alternate-background-color:#f3f7fb;selection-background-color:#d5ebff;selection-color:#112f46;} QHeaderView::section{background:#183951;color:white;padding:7px;border:0;}");
-    int widths[]={162,110,214,94,94,94,74,80,84};
+    int widths[]={154,104,250,88,88,90,72,86,90};
     for(int i=0;i<9;i++) table->setColumnWidth(i,widths[i]);
     layout.addWidget(table,1);
-    auto help=new QLabel("Umbrales orientativos de sesión. Extremos de tensión entre fases y fase-neutro local, con sus respectivas bases. "
+    auto help = new QLabel("Umbrales orientativos de sesión. Extremos de tensión entre fases y fase-neutro local, con sus respectivas bases. "
                          "Desbalance I = máxima desviación de las tres magnitudes respecto de su media, en %. "
                          "Uso = mayor relación corriente/límite disponible, incluido N en líneas. En transformadores se evalúa el secundario. "
                          "«Sin límite» indica datos incompletos. Doble clic para revelar y centrar.");

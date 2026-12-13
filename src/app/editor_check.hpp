@@ -256,6 +256,37 @@ static int checkEditor(Window &w,QApplication &app) {
     w.canvas->fit();
     app.processEvents();
     w.grab().save("fase-c.png");
+    bool correctBus=false;
+    QTimer::singleShot(0,[&] {
+        auto d=dynamic_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!d) return;
+        auto t=d->findChild<QTableWidget*>("busResults");
+        if(t && t->columnCount()==13 && t->rowCount()==2) {
+            correctBus=t->item(0,0)->text()=="B1" && t->item(0,12)->text()=="CN"
+                && std::abs(t->item(0,8)->data(Qt::DisplayRole).toDouble()-209.94555)<.001
+                && std::abs(t->item(0,11)->data(Qt::DisplayRole).toDouble()-.9091)<.0001;
+            d->grab().save("barras.png");
+        }
+        d->reject();
+    });
+    w.results();
+    if(!correctBus) return 52;
+    w.viewMode->setCurrentIndex(0);
+    w.phaseBox->setCurrentIndex(1);
+    if(!w.map->nodes[lineKey]->alert || !w.items[busKey]->alert) return 53;
+    w.neutralPeak->click();
+    if(w.selected!=lineKey) return 54;
+    w.phaseBox->setCurrentIndex(0);
+    w.map->fit();
+    app.processEvents();
+    w.grab().save("desbalance.png");
+    QTimer::singleShot(0,[&] {
+        if(auto d=dynamic_cast<QDialog*>(QApplication::activeModalWidget())) {
+            d->grab().save("avisos.png");
+            d->reject();
+        }
+    });
+    w.openIssues();
     for(auto invalid:{0,1,2,3,4}) {
         auto bad=baseCase;
         if(invalid==0) bad["loads"][0]["v_nom"]="400 V";
@@ -307,6 +338,7 @@ static int checkEditor(Window &w,QApplication &app) {
         auto table=dialog->findChild<QTableView *>("issueTable");
         if(query && table) {
             table->sortByColumn(3,Qt::AscendingOrder);
+            dialog->grab().save("red-grande.png");
             query->setText("buses/B999");
             found=table->model()->rowCount()==1 && table->currentIndex().isValid();
             dialog->grab().save("diagnostico.png");
