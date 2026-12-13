@@ -1,0 +1,30 @@
+name: Comprobar editor de alimentadores
+on:
+  push:
+    branches: [editor-alimentadores]
+permissions:
+  contents: read
+jobs:
+  pruebas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar Qt y KLU
+        run: sudo apt-get update -qq && sudo apt-get install -y qt6-base-dev libsuitesparse-dev ninja-build gdb
+      - name: Construir
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG="-g1 -O0"
+          cmake --build build --parallel 3
+      - name: Comprobar
+        run: |
+          ctest --test-dir build --output-on-failure || {
+            QT_QPA_PLATFORM=offscreen gdb --batch -ex run -ex 'bt 20' --args bin/SimuladorTrifasico --check
+            exit 1
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagramas
+          path: build/*.png
+          retention-days: 3
